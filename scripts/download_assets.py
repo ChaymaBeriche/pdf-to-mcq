@@ -1,0 +1,149 @@
+"""Download every model and dataset the project needs into the default user caches.
+
+Safe to run again: assets that are already complete are skipped without using the network.
+The spaCy model is not handled here, because uv installs it as a regular dependency.
+
+Usage: uv run python scripts/download_assets.py
+"""
+
+import os
+import sys
+import time
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+
+import nltk
+from datasets import config as datasets_config
+from datasets import load_dataset
+from huggingface_hub import constants as hub_constants
+from huggingface_hub import snapshot_download, try_to_load_from_cache
+from nltk.downloader import Downloader
+
+MAX_ATTEMPTS = 5
+
+# Only the files PyTorch needs: the repos also hold TensorFlow, Flax, ONNX and Rust weights.
+HF_MODELS = {
+    "google-t5/t5-small": [
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "spiece.model",
+        "tokenizer.json",
+        "tokenizer_config.json",
+    ],
+    "google-t5/t5-base": [
+        "config.json",
+        "generation_config.json",
+        "model.safetensors",
+        "spiece.model",
+        "tokenizer.json",
+    ],
+    "sentence-transformers/all-MiniLM-L6-v2": [
+        "1_Pooling/config.json",
+        "config.json",
+        "config_sentence_transformers.json",
+        "model.safetensors",
+        "modules.json",
+        "sentence_bert_config.json",
+        "special_tokens_map.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.txt",
+    ],
+}
+SQUAD = "rajpurkar/squad"
+SQUAD_SPLITS = ("train", "validation")
+NLTK_PACKAGES = ("wordnet",)
+
+
+def disk_size(path: Path) -> int:
+    """Return the size in bytes of a file or folder, without counting symlink targets."""
+    if path.is_file():
+        return path.stat().st_size
+    return sum(
+        os.lstat(os.path.join(root, name)).st_size
+        for root, _, names in os.walk(path)
+        for name in names
+    )
+
+
+def fetch(name: str, is_present: Callable[[], bool], download: Callable[[], object]) -> None:
+    """Download an asset unless it is present, retrying failures, and exit if it never works."""
+    if is_present():
+        print(f"[skip]     {name}: already present", flush=True)
+        return
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        print(f"[download] {name} (attempt {attempt}/{MAX_ATTEMPTS})", flush=True)
+        try:
+            download()
+            if not is_present():
+                raise RuntimeError("the download finished but files are missing from the cache")
+            return
+        except Exception as exc:  # Each library raises its own network errors.
+            print(f"           failed: {type(exc).__name__}: {exc}", flush=True)
+            if attempt == MAX_ATTEMPTS:
+                sys.exit(f"\nERROR: could not download '{name}' after {MAX_ATTEMPTS} attempts.")
+            time.sleep(2**attempt)
+
+
+def hub_folder(repo_id: str, repo_type: str) -> Path:
+    return Path(hub_constants.HF_HUB_CACHE) / f"{repo_type}s--{repo_id.replace('/', '--')}"
+
+
+def fetch_model(repo_id: str, files: list[str]) -> list[Path]:
+    fetch(
+        repo_id,
+        lambda: all(isinstance(try_to_load_from_cache(repo_id, file), str) for file in files),
+        lambda: snapshot_download(repo_id, allow_patterns=files),
+    )
+    return [hub_folder(repo_id, "model")]
+
+
+def fetch_squad() -> list[Path]:
+    # `datasets` keeps the raw Parquet files in the Hub cache and the Arrow files in its own.
+    arrow_folder = Path(datasets_config.HF_DATASETS_CACHE) / SQUAD.replace("/", "___")
+
+    def is_present() -> bool:
+        return any(
+            all((info.parent / f"squad-{split}.arrow").is_file() for split in SQUAD_SPLITS)
+            for info in arrow_folder.glob("plain_text/*/*/dataset_info.json")
+            if not info.parent.name.endswith(".incomplete")
+        )
+
+    fetch(SQUAD, is_present, lambda: load_dataset(SQUAD))
+    return [arrow_folder, hub_folder(SQUAD, "dataset")]
+
+
+def fetch_nltk(package: str) -> list[Path]:
+    folder = Path(Downloader().default_download_dir())
+    archive = folder / "corpora" / f"{package}.zip"
+    # A truncated zip has no central directory, so is_zipfile() rejects partial downloads.
+    fetch(
+        f"nltk:{package}",
+        lambda: zipfile.is_zipfile(archive),
+        lambda: nltk.download(package, download_dir=str(folder), quiet=True, raise_on_error=True),
+    )
+    # Some packages are also extracted next to their archive.
+    return [path for path in (archive, archive.with_suffix("")) if path.exists()]
+
+
+def main() -> None:
+    locations = {repo_id: fetch_model(repo_id, files) for repo_id, files in HF_MODELS.items()}
+    locations[SQUAD] = fetch_squad()
+    for package in NLTK_PACKAGES:
+        locations[f"nltk:{package}"] = fetch_nltk(package)
+
+    print("\nCache locations:")
+    total = 0
+    for name, paths in locations.items():
+        print(f"  {name}")
+        for path in paths:
+            size = disk_size(path)
+            total += size
+            print(f"    {size / 1024**2:8.1f} MB  {path}")
+    print(f"\nTotal disk size: {total / 1024**2:.1f} MB ({total / 1024**3:.2f} GB)")
+
+
+if __name__ == "__main__":
+    main()

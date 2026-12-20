@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.11,<3.13"
 dependencies = [
+    "en-core-web-lg",
     "nltk>=3.10.4",
     "numpy>=2.4.6",
     "pymupdf>=2.3",
@@ -27,6 +28,9 @@ mcqgen = "mcqgen:main"
 requires = ["uv_build>=0.14.0,<0.15.0"]
 build-backend = "uv_build"
 
+[tool.uv]
+default-groups = ["dev", "train"]
+
 [[tool.uv.index]]
 name = "pytorch-cu126"
 url = "https://download.pytorch.org/whl/cu126"
@@ -34,6 +38,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu126" }
+en-core-web-lg = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
 dev = [
