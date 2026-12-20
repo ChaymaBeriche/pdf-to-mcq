@@ -1,0 +1,17 @@
+[project]
+name = "mcqgen"
+version = "0.1.0"
+description = "Automatic multiple-choice question generation from PDFs using a fine-tuned T5, spaCy NER and semantic distractors"
+readme = "README.md"
+authors = [
+    { name = "ChaymaBeriche", email = "<id>+ChaymaBeriche@users.noreply.github.com" }
+]
+requires-python = ">=3.11,<3.13"
+dependencies = []
+
+[project.scripts]
+mcqgen = "mcqgen:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
