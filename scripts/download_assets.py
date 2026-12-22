@@ -1,4 +1,4 @@
-"""Download every model and dataset the project needs into the default user caches.
+"""Download every model, dataset and metric the project needs into the default user caches.
 
 Safe to run again: assets that are already complete are skipped without using the network.
 The spaCy model is not handled here, because uv installs it as a regular dependency.
@@ -13,9 +13,11 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+import evaluate
 import nltk
 from datasets import config as datasets_config
 from datasets import load_dataset
+from evaluate import config as evaluate_config
 from huggingface_hub import constants as hub_constants
 from huggingface_hub import snapshot_download, try_to_load_from_cache
 from nltk.downloader import Downloader
@@ -55,6 +57,8 @@ HF_MODELS = {
 SQUAD = "rajpurkar/squad"
 SQUAD_SPLITS = ("train", "validation")
 NLTK_PACKAGES = ("wordnet",)
+# `evaluate` installs no metric code: it downloads one script per metric.
+METRICS = ("rouge", "sacrebleu")
 
 
 def disk_size(path: Path) -> int:
@@ -128,11 +132,29 @@ def fetch_nltk(package: str) -> list[Path]:
     return [path for path in (archive, archive.with_suffix("")) if path.exists()]
 
 
+def fetch_metric(metric: str) -> list[Path]:
+    # The script is stored in a subfolder named after its hash.
+    folder = (
+        Path(evaluate_config.HF_MODULES_CACHE)
+        / "evaluate_modules"
+        / "metrics"
+        / f"evaluate-metric--{metric}"
+    )
+    fetch(
+        f"evaluate:{metric}",
+        lambda: any(folder.glob(f"*/{metric}.py")),
+        lambda: evaluate.load(metric),
+    )
+    return [folder]
+
+
 def main() -> None:
     locations = {repo_id: fetch_model(repo_id, files) for repo_id, files in HF_MODELS.items()}
     locations[SQUAD] = fetch_squad()
     for package in NLTK_PACKAGES:
         locations[f"nltk:{package}"] = fetch_nltk(package)
+    for metric in METRICS:
+        locations[f"evaluate:{metric}"] = fetch_metric(metric)
 
     print("\nCache locations:")
     total = 0

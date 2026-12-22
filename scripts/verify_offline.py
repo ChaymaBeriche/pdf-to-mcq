@@ -1,4 +1,4 @@
-"""Load every model and dataset with Hugging Face in offline mode and try each one once.
+"""Load every model, dataset and metric with Hugging Face in offline mode and try each one once.
 
 Usage: uv run python scripts/verify_offline.py
 """
@@ -10,6 +10,7 @@ import sys
 # libraries are only imported inside the checks below.
 os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["HF_DATASETS_OFFLINE"] = "1"
+os.environ["HF_EVALUATE_OFFLINE"] = "1"
 
 SENTENCE = "Marie Curie won the Nobel Prize in Physics in 1903 in Stockholm."
 
@@ -61,6 +62,17 @@ def check_wordnet(_: str) -> str:
     return f"{synset.name()}: {synset.definition()}"
 
 
+def check_metric(name: str) -> str:
+    import evaluate
+
+    metric = name.removeprefix("evaluate:")
+    scores = evaluate.load(metric).compute(predictions=[SENTENCE], references=[[SENTENCE]])
+    key, perfect = {"rouge": ("rougeL", 1.0), "sacrebleu": ("score", 100.0)}[metric]
+    if abs(scores[key] - perfect) > 1e-6:
+        raise RuntimeError(f"expected {key}={perfect} for identical texts, got {scores[key]}")
+    return f"{key} of identical texts: {scores[key]:.1f}"
+
+
 CHECKS = [
     ("google-t5/t5-small", check_t5),
     ("google-t5/t5-base", check_t5),
@@ -68,6 +80,8 @@ CHECKS = [
     ("rajpurkar/squad", check_squad),
     ("en_core_web_lg", check_spacy),
     ("nltk:wordnet", check_wordnet),
+    ("evaluate:rouge", check_metric),
+    ("evaluate:sacrebleu", check_metric),
 ]
 
 
