@@ -5,6 +5,7 @@ Usage: uv run python scripts/verify_offline.py
 
 import os
 import sys
+from unittest import mock
 
 # The Hugging Face libraries read these when imported, so they are set first, and the
 # libraries are only imported inside the checks below.
@@ -62,15 +63,43 @@ def check_wordnet(_: str) -> str:
     return f"{synset.name()}: {synset.definition()}"
 
 
+def check_omw(_: str) -> str:
+    from nltk.corpus import wordnet
+
+    synsets = wordnet.synsets("chien", lang="fra")
+    if not synsets:
+        raise RuntimeError("no French synsets found for 'chien'")
+    return f"French 'chien': {synsets[0].name()}"
+
+
+def check_punkt_tab(_: str) -> str:
+    from nltk import word_tokenize
+
+    return f"tokens: {word_tokenize(SENTENCE)[:6]}"
+
+
+# Score of two identical texts, and the tolerance: METEOR's fragmentation penalty is never 0.
+PERFECT_SCORES = {
+    "rouge": ("rougeL", 1.0, 1e-6),
+    "sacrebleu": ("score", 100.0, 1e-6),
+    "meteor": ("meteor", 1.0, 1e-3),
+}
+
+
 def check_metric(name: str) -> str:
     import evaluate
+    import nltk
 
     metric = name.removeprefix("evaluate:")
-    scores = evaluate.load(metric).compute(predictions=[SENTENCE], references=[[SENTENCE]])
-    key, perfect = {"rouge": ("rougeL", 1.0), "sacrebleu": ("score", 100.0)}[metric]
-    if abs(scores[key] - perfect) > 1e-6:
+    # METEOR's script calls nltk.download() when it loads, which always goes online; the NLTK
+    # packages it needs are checked on their own above.
+    with mock.patch.object(nltk, "download", return_value=True):
+        module = evaluate.load(metric)
+    scores = module.compute(predictions=[SENTENCE], references=[[SENTENCE]])
+    key, perfect, tolerance = PERFECT_SCORES[metric]
+    if abs(scores[key] - perfect) > tolerance:
         raise RuntimeError(f"expected {key}={perfect} for identical texts, got {scores[key]}")
-    return f"{key} of identical texts: {scores[key]:.1f}"
+    return f"{key} of identical texts: {scores[key]:.4f}"
 
 
 CHECKS = [
@@ -80,8 +109,11 @@ CHECKS = [
     ("rajpurkar/squad", check_squad),
     ("en_core_web_lg", check_spacy),
     ("nltk:wordnet", check_wordnet),
+    ("nltk:omw-1.4", check_omw),
+    ("nltk:punkt_tab", check_punkt_tab),
     ("evaluate:rouge", check_metric),
     ("evaluate:sacrebleu", check_metric),
+    ("evaluate:meteor", check_metric),
 ]
 
 

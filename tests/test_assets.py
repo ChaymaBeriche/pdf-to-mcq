@@ -35,3 +35,14 @@ def test_every_downloaded_metric_is_verified() -> None:
     verified = {name for name, _ in verify_offline.CHECKS if name.startswith("evaluate:")}
 
     assert verified == {f"evaluate:{metric}" for metric in download_assets.METRICS}
+
+
+def test_every_downloaded_nltk_package_is_verified() -> None:
+    verified = {name for name, _ in verify_offline.CHECKS if name.startswith("nltk:")}
+
+    assert verified == {f"nltk:{package}" for package in download_assets.NLTK_PACKAGES}
+
+
+def test_meteor_and_its_nltk_packages_are_downloaded() -> None:
+    assert "meteor" in download_assets.METRICS
+    assert {"wordnet", "omw-1.4", "punkt_tab"} <= set(download_assets.NLTK_PACKAGES)

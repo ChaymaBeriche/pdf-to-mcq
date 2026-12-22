@@ -56,9 +56,10 @@ HF_MODELS = {
 }
 SQUAD = "rajpurkar/squad"
 SQUAD_SPLITS = ("train", "validation")
-NLTK_PACKAGES = ("wordnet",)
+# Package name and the folder NLTK keeps it in. METEOR needs all three.
+NLTK_PACKAGES = {"wordnet": "corpora", "omw-1.4": "corpora", "punkt_tab": "tokenizers"}
 # `evaluate` installs no metric code: it downloads one script per metric.
-METRICS = ("rouge", "sacrebleu")
+METRICS = ("rouge", "sacrebleu", "meteor")
 
 
 def disk_size(path: Path) -> int:
@@ -119,9 +120,9 @@ def fetch_squad() -> list[Path]:
     return [arrow_folder, hub_folder(SQUAD, "dataset")]
 
 
-def fetch_nltk(package: str) -> list[Path]:
+def fetch_nltk(package: str, category: str) -> list[Path]:
     folder = Path(Downloader().default_download_dir())
-    archive = folder / "corpora" / f"{package}.zip"
+    archive = folder / category / f"{package}.zip"
     # A truncated zip has no central directory, so is_zipfile() rejects partial downloads.
     fetch(
         f"nltk:{package}",
@@ -151,8 +152,8 @@ def fetch_metric(metric: str) -> list[Path]:
 def main() -> None:
     locations = {repo_id: fetch_model(repo_id, files) for repo_id, files in HF_MODELS.items()}
     locations[SQUAD] = fetch_squad()
-    for package in NLTK_PACKAGES:
-        locations[f"nltk:{package}"] = fetch_nltk(package)
+    for package, category in NLTK_PACKAGES.items():
+        locations[f"nltk:{package}"] = fetch_nltk(package, category)
     for metric in METRICS:
         locations[f"evaluate:{metric}"] = fetch_metric(metric)
 
