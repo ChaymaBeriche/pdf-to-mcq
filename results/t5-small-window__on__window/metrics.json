@@ -1,0 +1,28 @@
+{
+  "model": "t5-small-window",
+  "data": "window",
+  "metrics": {
+    "bleu": 21.9579,
+    "rougeL": 46.6278,
+    "meteor": 48.5933
+  },
+  "n_examples": 10558,
+  "split": "test",
+  "common_ids": true,
+  "limit": null,
+  "question_ids_sha256": "7a8a5e8988e0eda8ea307601b91327958dba856ff2ba250bee8cd76a40c857a1",
+  "model_path": "outputs/t5-small-window/final",
+  "data_dir": "data/processed/window",
+  "generation": {
+    "num_beams": 4,
+    "no_repeat_ngram_size": 3,
+    "max_new_tokens": 64,
+    "max_source_length": 512,
+    "batch_size": 32
+  },
+  "device": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "git_commit": "2c18517421815b106cb4d88e595fc34fada067fe",
+  "git_uncommitted_changes": false,
+  "start_time": "2026-12-22T14:09:19+01:00",
+  "run_time_seconds": 244.0
+}
