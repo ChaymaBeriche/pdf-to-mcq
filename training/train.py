@@ -51,6 +51,8 @@ OVERFIT_EVALUATIONS = 10
 OVERFIT_LOGGING_STEPS = 5
 N_SAMPLES = 5
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# Folders the scripts write to, relative to the project root.
+OUTPUT_DIRS = ("data", "outputs", "results")
 
 
 @dataclass(frozen=True)
@@ -296,9 +298,10 @@ def build_trainer(
 
 
 def git_state(repo: Path) -> tuple[str | None, bool | None]:
-    """Return the commit hash and whether there are uncommitted changes, or None if unknown.
+    """Return the commit hash and whether the code differs from it, or None if unknown.
 
-    New files that git does not ignore count as uncommitted changes.
+    Only tracked files count: untracked files are ignored, and so are the folders the scripts
+    write to (OUTPUT_DIRS), since a new result there is not a change of the code.
     """
 
     def git(*arguments: str) -> str:
@@ -307,8 +310,10 @@ def git_state(repo: Path) -> tuple[str | None, bool | None]:
             command, capture_output=True, text=True, encoding="utf-8", check=True
         ).stdout.strip()
 
+    excluded = [f":(exclude){folder}/" for folder in OUTPUT_DIRS]
     try:
-        return git("rev-parse", "HEAD"), bool(git("status", "--porcelain"))
+        status = git("status", "--porcelain", "--untracked-files=no", "--", *excluded)
+        return git("rev-parse", "HEAD"), bool(status)
     except (OSError, subprocess.CalledProcessError):  # No git, no repository or no commit.
         return None, None
 

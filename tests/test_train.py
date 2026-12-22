@@ -230,18 +230,40 @@ def test_record_run_of_committed_code(
     assert capsys.readouterr().out == ""
 
 
-@pytest.mark.parametrize("changed_file", ["code.py", "new.py"], ids=["modified", "untracked"])
 def test_record_run_warns_about_uncommitted_changes(
+    config: TrainConfig, tmp_path: Path, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (repo / "code.py").write_text("x = 2", encoding="utf-8")
+
+    assert run_info(config, tmp_path, repo)["git_uncommitted_changes"] is True
+    assert "WARNING: there are uncommitted changes" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("folder", ["results", "outputs", "data"])
+def test_outputs_and_untracked_files_are_not_code_changes(
     config: TrainConfig,
     tmp_path: Path,
     repo: Path,
     capsys: pytest.CaptureFixture[str],
-    changed_file: str,
+    folder: str,
 ) -> None:
-    (repo / changed_file).write_text("x = 2", encoding="utf-8")
+    tracked = repo / folder / "run" / "metrics.json"
+    tracked.parent.mkdir(parents=True)
+    tracked.write_text("{}", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "result")
+    tracked.write_text('{"bleu": 1}', encoding="utf-8")  # A tracked result changes.
+    (repo / folder / "predictions.jsonl").write_text("{}", encoding="utf-8")
+    (repo / "new.py").write_text("x = 2", encoding="utf-8")  # Untracked code is ignored.
+
+    assert run_info(config, tmp_path, repo)["git_uncommitted_changes"] is False
+    assert capsys.readouterr().out == ""
+
+
+def test_deleted_tracked_file_counts(config: TrainConfig, tmp_path: Path, repo: Path) -> None:
+    (repo / "code.py").unlink()
 
     assert run_info(config, tmp_path, repo)["git_uncommitted_changes"] is True
-    assert "WARNING: there are uncommitted changes" in capsys.readouterr().out
 
 
 def test_record_run_without_git_does_not_block(
