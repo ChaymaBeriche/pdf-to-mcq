@@ -1,0 +1,26 @@
+# T5-base fine-tuned on answer windows (the answer's sentence and its neighbours).
+# Paths are relative to the folder the script is run from (the project root).
+
+model_name = "google-t5/t5-base"
+data_dir = "data/processed/window"
+output_dir = "outputs/t5-base-window"
+
+max_source_length = 512
+max_target_length = 64
+
+learning_rate = 3e-4
+num_epochs = 3
+warmup_ratio = 0.05  # Share of all optimizer steps; the schedule is linear.
+weight_decay = 0.01
+seed = 42
+
+# Effective batch size = per_device_batch_size * gradient_accumulation_steps = 32.
+per_device_batch_size = 16  # t5-base needs more memory per example.
+gradient_accumulation_steps = 2
+
+logging_steps = 50
+
+# Generation during evaluation, on a fixed subset of the validation split.
+eval_generation_examples = 500
+num_beams = 4
+no_repeat_ngram_size = 3
