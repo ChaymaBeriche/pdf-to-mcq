@@ -1,0 +1,33 @@
+{
+  "a": "results/t5-base-window__on__window",
+  "b": "results/t5-small-window__on__window",
+  "n_questions": 10558,
+  "samples": 10000,
+  "seed": 42,
+  "metrics": {
+    "rougeL": {
+      "a": 48.336866186777804,
+      "b": 46.627803674938434,
+      "difference": 1.7090625118393703,
+      "ci95": [
+        1.3857930375071033,
+        2.0361340824493275
+      ],
+      "a_better_fraction": 1.0,
+      "b_better_fraction": 0.0,
+      "tie_fraction": 0.0
+    },
+    "bleu": {
+      "a": 23.182251237610174,
+      "b": 21.957908611629396,
+      "difference": 1.2243426259807784,
+      "ci95": [
+        0.9124398705621253,
+        1.5909999279112672
+      ],
+      "a_better_fraction": 1.0,
+      "b_better_fraction": 0.0,
+      "tie_fraction": 0.0
+    }
+  }
+}
