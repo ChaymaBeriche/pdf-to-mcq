@@ -1,0 +1,282 @@
+"""Rank kept sentences by how worth asking about they are, and choose N across sections.
+
+Segmentation decided which sentences a question CAN be built from; this stage decides which
+are worth asking. Two signals are combined within each section:
+
+- TF-IDF salience: the mean TF-IDF weight of a sentence's content words (lemmas of at least
+  3 characters, without stop words, punctuation or numbers, read from the segmentation spans:
+  nothing is parsed again), counting only lemmas found in at least 2 sentences. IDF is
+  computed over every sentence of the whole document, kept and dropped, so a term that runs
+  through every chapter weighs less than one specific to a chapter.
+- Embedding centrality: cosine similarity of the sentence's MiniLM embedding to the centroid
+  of its section's kept sentences: how representative of the section it is.
+
+Both are min-max normalised within the section and mixed into one relevance. MMR then orders
+the section's sentences so that each pick is relevant but not a near-copy of earlier picks,
+and the N questions are split across sections in proportion to their kept sentences.
+"""
+
+import os
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING
+
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
+
+from mcqgen.schemas import RankedSentence, Sentence
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
+
+# Hugging Face reads this when first imported: models must load from the local cache only.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+
+# Embeds texts into unit-length vectors, one row per text.
+Encoder = Callable[[list[str]], np.ndarray]
+
+
+@dataclass(frozen=True)
+class RankingConfig:
+    """Attributes:
+    tfidf_weight: ``w`` in ``relevance = w * tfidf + (1 - w) * centrality``.
+    tfidf_min_df: a lemma counts toward TF-IDF only if this many sentences of the document
+        use it. Without it, a variable, a figure or a typo used once gets the highest IDF,
+        and the mean favoured sentences made of notation (formula lines topped the samples).
+    mmr_lambda: ``lambda`` in ``lambda * relevance - (1 - lambda) * redundancy``; 1 ranks by
+        relevance alone, lower values push harder against near-duplicates.
+    """
+
+    tfidf_weight: float = 0.5
+    tfidf_min_df: int = 2
+    mmr_lambda: float = 0.7
+
+
+# --- Embeddings ------------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def load_embedder() -> "SentenceTransformer":
+    """The sentence embedding model, loaded once per process from the local cache."""
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    from sentence_transformers import SentenceTransformer
+
+    return SentenceTransformer(EMBEDDING_MODEL)
+
+
+def encode(texts: list[str]) -> np.ndarray:
+    """Unit-length MiniLM embeddings, one row per text."""
+    if not texts:
+        return np.zeros((0, 0))
+    return np.asarray(load_embedder().encode(texts, normalize_embeddings=True))
+
+
+# --- Scores ----------------------------------------------------------------------------------
+
+
+MIN_LEMMA_CHARS = 3
+
+
+def content_lemmas(sentence: Sentence) -> list[str]:
+    """Lowercased lemmas of the sentence's content words.
+
+    Left out: stop words, punctuation, numbers (digits or number words: "42", "1,000",
+    "three"), tokens without a letter, and lemmas shorter than 3 characters, mostly
+    variables ("x", "xi") and unit or symbol fragments.
+    """
+    if sentence.span is None:
+        raise ValueError(f"sentence has no spaCy span: {sentence.text!r}")
+    lemmas = []
+    for token in sentence.span:
+        if token.is_stop or token.is_punct or token.is_space or token.like_num:
+            continue
+        lemma = token.lemma_.lower()
+        if len(lemma) >= MIN_LEMMA_CHARS and any(char.isalpha() for char in lemma):
+            lemmas.append(lemma)
+    return lemmas
+
+
+def _identity(lemmas: list[str]) -> list[str]:
+    return lemmas
+
+
+def tfidf_salience(sentences: Sequence[Sentence], min_df: int = 2) -> np.ndarray:
+    """Mean TF-IDF weight of each sentence's distinct content words; 0 when it has none.
+
+    Each sentence is one TF-IDF document, and IDF is fitted over all the sentences given:
+    pass the whole document's, kept and dropped. Only lemmas used by at least ``min_df``
+    sentences are in the vocabulary; the others have no weight and do not count in the mean.
+    Weights are raw ``tf * idf``, not length-normalised: with L2 normalisation the mean
+    weight of a sentence would mostly reflect its length (about ``1 / sqrt(n)`` for n
+    distinct words), not its words.
+    """
+    lemmas = [content_lemmas(sentence) for sentence in sentences]
+    # Filtering by document frequency first leaves every IDF unchanged (it depends only on
+    # a lemma's own frequency and the number of sentences), and unlike TfidfVectorizer's
+    # min_df it cannot fail on a document too small to keep any lemma.
+    frequency = Counter(lemma for sentence in lemmas for lemma in set(sentence))
+    lemmas = [[lemma for lemma in sentence if frequency[lemma] >= min_df] for sentence in lemmas]
+    if not any(lemmas):
+        return np.zeros(len(sentences))
+    matrix = TfidfVectorizer(analyzer=_identity, norm=None).fit_transform(lemmas).tocsr()
+    sums = np.asarray(matrix.sum(axis=1)).ravel()
+    counts = np.diff(matrix.indptr)
+    return np.divide(sums, counts, out=np.zeros(len(sentences)), where=counts > 0)
+
+
+def minmax(values: Sequence[float] | np.ndarray) -> np.ndarray:
+    """Scale to [0, 1]; when all values are equal nothing separates them, so all get 0.5."""
+    values = np.asarray(values, dtype=float)
+    if values.size == 0:
+        return values
+    low, high = values.min(), values.max()
+    if high - low < 1e-12:
+        return np.full(values.shape, 0.5)
+    return (values - low) / (high - low)
+
+
+def centrality(embeddings: np.ndarray) -> np.ndarray:
+    """Cosine similarity of each unit-length embedding to the centroid of all of them."""
+    if len(embeddings) == 0:
+        return np.zeros(0)
+    centroid = embeddings.mean(axis=0)
+    norm = np.linalg.norm(centroid)
+    if norm < 1e-12:
+        return np.zeros(len(embeddings))
+    return embeddings @ (centroid / norm)
+
+
+def mmr_order(
+    relevance: np.ndarray, embeddings: np.ndarray, mmr_lambda: float
+) -> list[tuple[int, float]]:
+    """Every index, in the order MMR picks them, with the MMR score each had when picked.
+
+    Each step picks the highest ``lambda * relevance - (1 - lambda) * redundancy``, where
+    redundancy is the highest cosine similarity to an already picked sentence (0 for the
+    first pick). Ties go to the earlier sentence.
+    """
+    remaining = list(range(len(relevance)))
+    redundancy = np.zeros(len(relevance))
+    order: list[tuple[int, float]] = []
+    while remaining:
+        scores = mmr_lambda * relevance[remaining] - (1 - mmr_lambda) * redundancy[remaining]
+        best = int(np.argmax(scores))
+        index = remaining.pop(best)
+        order.append((index, float(scores[best])))
+        redundancy = np.maximum(redundancy, embeddings @ embeddings[index])
+    return order
+
+
+# --- Ranking ---------------------------------------------------------------------------------
+
+
+def rank_sentences(
+    sentences: Sequence[Sentence],
+    config: RankingConfig | None = None,
+    encoder: Encoder | None = None,
+) -> list[RankedSentence]:
+    """Rank the kept sentences of each section, in section order and then MMR order.
+
+    ``sentences`` must be the whole document's, kept and dropped (as segmentation returns
+    them): dropped ones only count toward IDF. ``encoder`` defaults to MiniLM.
+    """
+    config = config or RankingConfig()
+    encoder = encoder or encode
+    salience = tfidf_salience(sentences, config.tfidf_min_df)
+
+    kept = [i for i, sentence in enumerate(sentences) if sentence.keep]
+    embeddings = encoder([sentences[i].text for i in kept])
+    by_section: dict[int, list[int]] = {}
+    for row, i in enumerate(kept):
+        by_section.setdefault(sentences[i].section_index, []).append(row)
+
+    ranked: list[RankedSentence] = []
+    for section_index in sorted(by_section):
+        rows = by_section[section_index]
+        vectors = embeddings[rows]
+        tfidf = salience[[kept[row] for row in rows]]
+        central = centrality(vectors)
+        tfidf_norm, central_norm = minmax(tfidf), minmax(central)
+        relevance = config.tfidf_weight * tfidf_norm + (1 - config.tfidf_weight) * central_norm
+        for rank, (j, score) in enumerate(mmr_order(relevance, vectors, config.mmr_lambda), 1):
+            ranked.append(
+                RankedSentence(
+                    sentence=sentences[kept[rows[j]]],
+                    tfidf=float(tfidf[j]),
+                    centrality=float(central[j]),
+                    tfidf_norm=float(tfidf_norm[j]),
+                    centrality_norm=float(central_norm[j]),
+                    relevance=float(relevance[j]),
+                    mmr_score=score,
+                    mmr_rank=rank,
+                )
+            )
+    return ranked
+
+
+# --- Allocation and selection ----------------------------------------------------------------
+
+
+def allocate(counts: Sequence[int], n: int) -> list[int]:
+    """Split ``n`` questions across sections with ``counts`` kept sentences each.
+
+    Proportional to the counts, with at least 1 per section that has kept sentences and never
+    more than a section has, rounded by largest remainder. Sections held at the minimum are
+    set aside and the other seats are re-split among the rest, until every quota is at
+    least 1. When ``n`` is smaller than the number of such sections, the
+    ``n`` sections with the most kept sentences get 1 each. Ties go to the larger section,
+    then the earlier one.
+    """
+    allocation = [0] * len(counts)
+    eligible = [i for i, count in enumerate(counts) if count > 0]
+    if n <= 0 or not eligible:
+        return allocation
+    if n >= sum(counts):
+        return [max(count, 0) for count in counts]
+    if n < len(eligible):
+        for i in sorted(eligible, key=lambda i: (-counts[i], i))[:n]:
+            allocation[i] = 1
+        return allocation
+
+    # Sections whose quota is below 1 get exactly 1 and leave the split. Their quota was
+    # below the average seats-per-sentence ratio, so removing them only lowers that ratio
+    # for the rest: it stays below 1 (n < sum(counts)), every quota stays below its section's
+    # count, and with n >= len(eligible) some section always keeps a quota of at least 1.
+    free = set(eligible)
+    while True:
+        seats = n - sum(allocation)
+        weight = sum(counts[i] for i in free)
+        quotas = {i: seats * counts[i] / weight for i in free}
+        low = {i for i in free if quotas[i] < 1}
+        if not low:
+            break
+        for i in low:
+            allocation[i] = 1
+        free -= low
+
+    # Floors are at least 1, and a floor + 1 never passes the cap: quota < count.
+    floors = {i: int(quotas[i]) for i in free}
+    for i in free:
+        allocation[i] = floors[i]
+    leftover = seats - sum(floors.values())
+    by_remainder = sorted(free, key=lambda i: (-(quotas[i] - floors[i]), -counts[i], i))
+    for i in by_remainder[:leftover]:
+        allocation[i] += 1
+    return allocation
+
+
+def select(ranked: Sequence[RankedSentence], n: int) -> list[RankedSentence]:
+    """The ``n`` sentences to ask about: each section's allocation, taken in MMR order.
+
+    Returned in section order, then MMR rank.
+    """
+    sections = sorted({r.sentence.section_index for r in ranked})
+    per_section = {s: [r for r in ranked if r.sentence.section_index == s] for s in sections}
+    for items in per_section.values():
+        items.sort(key=lambda r: r.mmr_rank)
+    shares = allocate([len(per_section[s]) for s in sections], n)
+    return [r for s, share in zip(sections, shares, strict=True) for r in per_section[s][:share]]

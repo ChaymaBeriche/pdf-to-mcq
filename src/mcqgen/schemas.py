@@ -89,3 +89,30 @@ class Sentence:
     keep: bool
     drop_reason: str | None = None
     span: "Span | None" = field(default=None, repr=False, compare=False)
+
+
+@dataclass
+class RankedSentence:
+    """A kept sentence with the scores that ranked it, to explain why it was chosen.
+
+    Attributes:
+        sentence: the sentence.
+        tfidf: mean TF-IDF weight of its content words, IDF over the whole document.
+        centrality: cosine similarity of its embedding to the centroid of its section's kept
+            sentences.
+        tfidf_norm: ``tfidf`` min-max normalised among its section's kept sentences.
+        centrality_norm: ``centrality`` min-max normalised the same way.
+        relevance: ``w * tfidf_norm + (1 - w) * centrality_norm``.
+        mmr_score: ``lambda * relevance - (1 - lambda) * redundancy`` when it was picked,
+            redundancy being its highest cosine similarity to the sentences picked before.
+        mmr_rank: 1-based order in which MMR picked it within its section.
+    """
+
+    sentence: Sentence
+    tfidf: float
+    centrality: float
+    tfidf_norm: float
+    centrality_norm: float
+    relevance: float
+    mmr_score: float
+    mmr_rank: int
