@@ -17,3 +17,5 @@ outputs/
 
 # Evaluation predictions (metrics.json and comparison.md stay versioned)
 results/*/predictions.jsonl
+
+samples/
