@@ -490,8 +490,8 @@ def in_wordnet(word: str) -> bool:
 _WORD_START = re.compile(r"[^\W\d_]+")
 
 
-def document_vocabulary(blocks: Sequence[RawBlock]) -> frozenset[str]:
-    """Lowercased words that appear in the document without a line-break hyphen.
+def document_word_counts(blocks: Sequence[RawBlock]) -> Counter[str]:
+    """How often each lowercased word appears in the document without a line-break hyphen.
 
     The two halves of a word broken across lines ("ad-" / "versarial") are left out, and a
     hyphen inside a line separates words, so "well-known" adds "well" and "known". LaTeX
@@ -502,7 +502,7 @@ def document_vocabulary(blocks: Sequence[RawBlock]) -> frozenset[str]:
     drop the hyphen. A paper that writes both "Multi-column Recall" and "the multicolumn
     string" gets "Multi-" / "column" joined as "Multicolumn".
     """
-    words: set[str] = set()
+    words: Counter[str] = Counter()
     for block in blocks:
         broken = False  # the previous line ended with a hyphenated fragment
         for line in block.lines:
@@ -516,7 +516,15 @@ def document_vocabulary(blocks: Sequence[RawBlock]) -> frozenset[str]:
                 if line[match.start() - 1 : match.start()] != "\\"
             )
             broken = ends_broken
-    return frozenset(words)
+    return words
+
+
+def document_vocabulary(blocks: Sequence[RawBlock]) -> frozenset[str]:
+    """Lowercased words that appear in the document without a line-break hyphen.
+
+    See ``document_word_counts`` for what counts as a word.
+    """
+    return frozenset(document_word_counts(blocks))
 
 
 def word_checker(vocabulary: frozenset[str]) -> Callable[[str], bool]:
@@ -662,7 +670,8 @@ def extract_document(path: str | Path, config: ExtractionConfig | None = None) -
     blocks = merge_continuations([piece for block in raw for piece in normalise_block(block)])
     pipeline = _Pipeline(blocks)
     blocks_read = len(blocks)
-    is_word = word_checker(document_vocabulary(blocks))
+    word_counts = document_word_counts(blocks)
+    is_word = word_checker(frozenset(word_counts))
 
     repeated = find_repeated(blocks, n_pages, config)
     pipeline.drop(lambda block: drop_reason(block, repeated, config))
@@ -694,4 +703,6 @@ def extract_document(path: str | Path, config: ExtractionConfig | None = None) -
         scanned_pages=scanned,
         references_page=references_page,
     )
-    return Document(source_path=str(path), sections=sections, stats=stats)
+    return Document(
+        source_path=str(path), sections=sections, stats=stats, word_counts=dict(word_counts)
+    )

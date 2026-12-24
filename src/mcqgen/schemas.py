@@ -1,6 +1,10 @@
 """Data structures shared between pipeline stages."""
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from spacy.tokens import Span
 
 
 @dataclass
@@ -48,8 +52,40 @@ class ExtractionStats:
 
 @dataclass
 class Document:
-    """A PDF after extraction."""
+    """A PDF after extraction.
+
+    ``word_counts`` maps each lowercased word to how often the PDF uses it unbroken (see
+    ``extraction.document_word_counts``); its keys are ``extraction.document_vocabulary``.
+    """
 
     source_path: str
     sections: list[Section]
     stats: ExtractionStats
+    word_counts: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class Sentence:
+    """A sentence of a block, kept or dropped by segmentation.
+
+    Attributes:
+        text: the sentence text.
+        section_index: index of the sentence's section in ``Document.sections``.
+        page: 1-based page number of the sentence's block.
+        block_index: index of the sentence's block in its section's ``blocks``.
+        position: index of the sentence among all sentences (kept and dropped) of its
+            section, in reading order; neighbours share a section and differ by one.
+        keep: whether a question can be built from the sentence.
+        drop_reason: the first filter the sentence failed, or None when kept.
+        span: the spaCy span of the sentence, with tags, parse and entities, so later stages
+            reuse the parse; None when the sentence was not built by spaCy.
+    """
+
+    text: str
+    section_index: int
+    page: int
+    block_index: int
+    position: int
+    keep: bool
+    drop_reason: str | None = None
+    span: "Span | None" = field(default=None, repr=False, compare=False)
