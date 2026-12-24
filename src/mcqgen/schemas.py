@@ -172,3 +172,22 @@ class AnswerExtraction:
 
     answers: list[SentenceAnswers]
     pool: dict[str, list[str]]
+
+
+@dataclass
+class GeneratedQuestion:
+    """A question generated for a selected sentence and its answer.
+
+    Attributes:
+        question: the generated question, whitespace normalised and ending with "?".
+        answer: the answer it asks for, with offsets inside ``sentence.text``.
+        window: the text the model saw: previous sentence + sentence + next sentence.
+        window_answer_start: offset of the answer inside ``window``.
+        sentence: the selected sentence the question is about.
+    """
+
+    question: str
+    answer: AnswerSpan
+    window: str
+    window_answer_start: int
+    sentence: Sentence

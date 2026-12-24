@@ -43,6 +43,7 @@ from transformers import (
     Seq2SeqTrainingArguments,
 )
 
+from mcqgen.qg import generate_questions
 from mcqgen.qg_format import HL_TOKEN
 
 OVERFIT_MIN_EPOCHS = 30
@@ -146,36 +147,6 @@ def fixed_subset(dataset: Dataset, size: int, seed: int) -> Dataset:
     """Return a random subset that only depends on the seed and the dataset size."""
     size = min(size, len(dataset))
     return dataset.select(sorted(random.Random(seed).sample(range(len(dataset)), size)))
-
-
-def generate_questions(
-    model: PreTrainedModel,
-    tokenizer: PreTrainedTokenizerBase,
-    inputs: Sequence[str],
-    config: TrainConfig,
-) -> list[str]:
-    """Generate one question per input text with beam search."""
-    model.eval()
-    questions = []
-    batch_size = config.per_device_batch_size
-    for i in tqdm(range(0, len(inputs), batch_size), desc="Generating", leave=False):
-        batch = tokenizer(
-            list(inputs[i : i + batch_size]),
-            max_length=config.max_source_length,
-            truncation=True,
-            padding=True,
-            return_tensors="pt",
-        ).to(model.device)
-        with torch.inference_mode():
-            output = model.generate(
-                input_ids=batch["input_ids"],
-                attention_mask=batch["attention_mask"],
-                max_new_tokens=config.max_target_length,
-                num_beams=config.num_beams,
-                no_repeat_ngram_size=config.no_repeat_ngram_size,
-            )
-        questions += tokenizer.batch_decode(output, skip_special_tokens=True)
-    return [question.strip() for question in questions]
 
 
 class QuestionMetrics:

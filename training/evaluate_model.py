@@ -37,12 +37,12 @@ import torch
 from datasets import Dataset, load_from_disk
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
+from mcqgen.qg import generate_questions
 from mcqgen.qg_format import HL_TOKEN
 from training.compare import INPUT_TYPES, METRIC_NAMES
 from training.train import (
     PROJECT_ROOT,
     TrainConfig,
-    generate_questions,
     git_state,
     load_config,
     positive_int,
