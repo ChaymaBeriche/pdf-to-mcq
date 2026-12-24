@@ -36,6 +36,7 @@ from mcqgen.schemas import RankedSentence, Sentence
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
+    from spacy.tokens import Token
 
 # Hugging Face reads this when first imported: models must load from the local cache only.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
@@ -113,38 +114,53 @@ def encode(texts: list[str]) -> np.ndarray:
 MIN_LEMMA_CHARS = 3
 
 
-def content_lemmas(sentence: Sentence) -> list[str]:
-    """Lowercased lemmas of the sentence's content words.
+def content_lemma(token: "Token") -> str | None:
+    """The token's lowercased lemma if it is a content word, else None.
 
     Left out: stop words, punctuation, numbers (digits or number words: "42", "1,000",
     "three"), tokens without a letter, and lemmas shorter than 3 characters, mostly
     variables ("x", "xi") and unit or symbol fragments.
     """
+    if token.is_stop or token.is_punct or token.is_space or token.like_num:
+        return None
+    lemma = token.lemma_.lower()
+    if len(lemma) >= MIN_LEMMA_CHARS and any(char.isalpha() for char in lemma):
+        return lemma
+    return None
+
+
+def content_lemmas(sentence: Sentence) -> list[str]:
+    """Lowercased lemmas of the sentence's content words (see ``content_lemma``)."""
     if sentence.span is None:
         raise ValueError(f"sentence has no spaCy span: {sentence.text!r}")
-    lemmas = []
-    for token in sentence.span:
-        if token.is_stop or token.is_punct or token.is_space or token.like_num:
-            continue
-        lemma = token.lemma_.lower()
-        if len(lemma) >= MIN_LEMMA_CHARS and any(char.isalpha() for char in lemma):
-            lemmas.append(lemma)
-    return lemmas
+    return [lemma for token in sentence.span if (lemma := content_lemma(token)) is not None]
 
 
 def _identity(lemmas: list[str]) -> list[str]:
     return lemmas
 
 
-def tfidf_salience(sentences: Sequence[Sentence], min_df: int = 2) -> np.ndarray:
-    """Mean TF-IDF weight of each sentence's distinct content words; 0 when it has none.
+@dataclass(frozen=True)
+class TfidfWeights:
+    """Document TF-IDF weights of content lemmas.
 
-    Each sentence is one TF-IDF document, and IDF is fitted over all the sentences given:
-    pass the whole document's, kept and dropped. Only lemmas used by at least ``min_df``
-    sentences are in the vocabulary; the others have no weight and do not count in the mean.
-    Weights are raw ``tf * idf``, not length-normalised: with L2 normalisation the mean
-    weight of a sentence would mostly reflect its length (about ``1 / sqrt(n)`` for n
-    distinct words), not its words.
+    Attributes:
+        per_sentence: for each sentence given, its lemmas in the vocabulary mapped to their
+            raw ``tf * idf`` weight in that sentence (tf = occurrences in the sentence).
+        max_idf: the highest IDF in the vocabulary (that of the rarest kept lemma), to put
+            weights on a 0-1 scale; 0 when the vocabulary is empty.
+    """
+
+    per_sentence: list[dict[str, float]]
+    max_idf: float
+
+
+def tfidf_weights(sentences: Sequence[Sentence], min_df: int = 2) -> TfidfWeights:
+    """TF-IDF weights of each sentence's content lemmas, IDF fitted over all the sentences.
+
+    Each sentence is one TF-IDF document: pass the whole document's, kept and dropped. Only
+    lemmas used by at least ``min_df`` sentences are in the vocabulary; the others have no
+    weight. Weights are raw ``tf * idf``, not length-normalised (see ``tfidf_salience``).
     """
     lemmas = [content_lemmas(sentence) for sentence in sentences]
     # Filtering by document frequency first leaves every IDF unchanged (it depends only on
@@ -153,11 +169,35 @@ def tfidf_salience(sentences: Sequence[Sentence], min_df: int = 2) -> np.ndarray
     frequency = Counter(lemma for sentence in lemmas for lemma in set(sentence))
     lemmas = [[lemma for lemma in sentence if frequency[lemma] >= min_df] for sentence in lemmas]
     if not any(lemmas):
-        return np.zeros(len(sentences))
-    matrix = TfidfVectorizer(analyzer=_identity, norm=None).fit_transform(lemmas).tocsr()
-    sums = np.asarray(matrix.sum(axis=1)).ravel()
-    counts = np.diff(matrix.indptr)
-    return np.divide(sums, counts, out=np.zeros(len(sentences)), where=counts > 0)
+        return TfidfWeights([{} for _ in sentences], 0.0)
+    vectorizer = TfidfVectorizer(analyzer=_identity, norm=None)
+    matrix = vectorizer.fit_transform(lemmas).tocsr()
+    vocabulary = vectorizer.get_feature_names_out()
+    per_sentence = [
+        {
+            str(vocabulary[column]): float(value)
+            for column, value in zip(
+                matrix.indices[matrix.indptr[row] : matrix.indptr[row + 1]],
+                matrix.data[matrix.indptr[row] : matrix.indptr[row + 1]],
+                strict=True,
+            )
+        }
+        for row in range(matrix.shape[0])
+    ]
+    return TfidfWeights(per_sentence, float(vectorizer.idf_.max()))
+
+
+def tfidf_salience(sentences: Sequence[Sentence], min_df: int = 2) -> np.ndarray:
+    """Mean TF-IDF weight of each sentence's distinct content words; 0 when it has none.
+
+    Weights come from ``tfidf_weights``: IDF over all the sentences given (pass the whole
+    document's, kept and dropped), only lemmas used by at least ``min_df`` sentences, the
+    others having no weight and not counting in the mean. Weights are raw ``tf * idf``, not
+    length-normalised: with L2 normalisation the mean weight of a sentence would mostly
+    reflect its length (about ``1 / sqrt(n)`` for n distinct words), not its words.
+    """
+    weights = tfidf_weights(sentences, min_df).per_sentence
+    return np.array([sum(w.values()) / len(w) if w else 0.0 for w in weights], dtype=float)
 
 
 def minmax(values: Sequence[float] | np.ndarray) -> np.ndarray:

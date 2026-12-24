@@ -121,3 +121,54 @@ class RankedSentence:
     mmr_score: float
     mmr_rank: int
     flags: tuple[str, ...] = ()
+
+
+@dataclass
+class AnswerSpan:
+    """A span of a sentence chosen, or kept as an alternative, as a question's answer.
+
+    Attributes:
+        text: the answer text, exactly ``sentence.text[start:end]``.
+        start: character offset of its first character within the sentence text.
+        end: character offset just past its last character.
+        answer_type: the spaCy entity label ("PERSON", "DATE"...) or "CONCEPT" for a noun
+            chunk.
+        source: "ner" for a named entity, "noun_chunk" for a noun chunk.
+        score: how good an answer it is; higher is better (see ``answers.score_candidates``).
+        reasons: what made the score, in the order applied, e.g. ("definition_subject",) or
+            ("concept_tfidf=0.61", "few_distractors").
+    """
+
+    text: str
+    start: int
+    end: int
+    answer_type: str
+    source: str
+    score: float
+    reasons: tuple[str, ...] = ()
+
+
+@dataclass
+class SentenceAnswers:
+    """The answer chosen for a selected sentence, and up to two alternatives.
+
+    ``answer`` is None when no candidate passed the filters; ``alternatives`` are the next
+    best candidates, best first.
+    """
+
+    ranked: RankedSentence
+    answer: AnswerSpan | None
+    alternatives: list[AnswerSpan] = field(default_factory=list)
+
+
+@dataclass
+class AnswerExtraction:
+    """Answers for the selected sentences, and the document's answer pool.
+
+    ``pool`` maps each answer type to every distinct candidate text of every kept sentence
+    (deduplicated case-insensitively, first spelling kept, in reading order): distractors
+    for an answer are drawn from the entries of its type.
+    """
+
+    answers: list[SentenceAnswers]
+    pool: dict[str, list[str]]
