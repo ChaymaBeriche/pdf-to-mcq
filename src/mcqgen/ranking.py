@@ -14,9 +14,15 @@ are worth asking. Two signals are combined within each section:
 Both are min-max normalised within the section and mixed into one relevance. MMR then orders
 the section's sentences so that each pick is relevant but not a near-copy of earlier picks,
 and the N questions are split across sections in proportion to their kept sentences.
+
+Two rules demote sentences that make poor questions whatever their scores: a sentence about
+the document itself ("In this section, we describe...") is never selected, and a sentence
+whose subject is a pronoun ("It reduces...") has its relevance cut, since the question would
+not say what "it" is.
 """
 
 import os
+import re
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -39,6 +45,30 @@ EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 # Embeds texts into unit-length vectors, one row per text.
 Encoder = Callable[[list[str]], np.ndarray]
 
+# Flags on RankedSentence.
+META_DISCOURSE = "meta_discourse"
+PRONOUN_SUBJECT = "pronoun_subject"
+
+# Meta-discourse: the sentence talks about the document, not its subject. Matched
+# case-insensitively anywhere in the sentence; whole words only.
+META_DISCOURSE_PATTERNS: tuple[str, ...] = (
+    r"\bthis (?:paper|article|chapter)\b",  # "this paper proposes..."
+    r"\bin this section\b",
+    r"\bsections?\s+\d+",  # "Section 3", "sections 4 and 5"
+    r"\bthe rest of the paper\b",
+    r"\borgani[sz]ed as follows\b",
+    r"\boutline of\b",  # "Outline of the paper"
+    r"\bwe (?:introduce|present|describe)\b",
+    r"\bin the next section\b",
+)
+_META_DISCOURSE = re.compile("|".join(META_DISCOURSE_PATTERNS), re.IGNORECASE)
+
+# A root-verb subject that is one of these pronouns, or a noun owned by "its" / "their"
+# ("Their method..."), refers back to an earlier sentence.
+SUBJECT_PRONOUNS = frozenset({"it", "they", "this", "these", "he", "she"})
+POSSESSIVE_PRONOUNS = frozenset({"its", "their"})
+_SUBJECT_DEPS = frozenset({"nsubj", "nsubjpass"})
+
 
 @dataclass(frozen=True)
 class RankingConfig:
@@ -49,11 +79,13 @@ class RankingConfig:
         and the mean favoured sentences made of notation (formula lines topped the samples).
     mmr_lambda: ``lambda`` in ``lambda * relevance - (1 - lambda) * redundancy``; 1 ranks by
         relevance alone, lower values push harder against near-duplicates.
+    pronoun_penalty: relevance is multiplied by this when the subject is a pronoun.
     """
 
     tfidf_weight: float = 0.5
     tfidf_min_df: int = 2
     mmr_lambda: float = 0.7
+    pronoun_penalty: float = 0.5
 
 
 # --- Embeddings ------------------------------------------------------------------------------
@@ -171,6 +203,37 @@ def mmr_order(
     return order
 
 
+# --- Demotion rules --------------------------------------------------------------------------
+
+
+def is_meta_discourse(text: str) -> bool:
+    """Whether the sentence talks about the document itself (see META_DISCOURSE_PATTERNS)."""
+    return bool(_META_DISCOURSE.search(text))
+
+
+def has_pronoun_subject(sentence: Sentence) -> bool:
+    """Whether the subject of the root verb is a pronoun, or a noun owned by "its"/"their"."""
+    if sentence.span is None:
+        return False
+    for child in sentence.span.root.children:
+        if child.dep_ not in _SUBJECT_DEPS:
+            continue
+        if child.lower_ in SUBJECT_PRONOUNS:
+            return True
+        if any(c.dep_ == "poss" and c.lower_ in POSSESSIVE_PRONOUNS for c in child.children):
+            return True
+    return False
+
+
+def flags_of(sentence: Sentence) -> tuple[str, ...]:
+    flags = []
+    if is_meta_discourse(sentence.text):
+        flags.append(META_DISCOURSE)
+    if has_pronoun_subject(sentence):
+        flags.append(PRONOUN_SUBJECT)
+    return tuple(flags)
+
+
 # --- Ranking ---------------------------------------------------------------------------------
 
 
@@ -183,6 +246,11 @@ def rank_sentences(
 
     ``sentences`` must be the whole document's, kept and dropped (as segmentation returns
     them): dropped ones only count toward IDF. ``encoder`` defaults to MiniLM.
+
+    Scores are normalised over all of a section's kept sentences. Then a meta-discourse
+    sentence gets relevance 0 and is left out of MMR, ranked after every other sentence of
+    its section (MMR score 0) so that it never makes another sentence look redundant; a
+    pronoun-subject sentence has its relevance multiplied by ``config.pronoun_penalty``.
     """
     config = config or RankingConfig()
     encoder = encoder or encode
@@ -202,7 +270,20 @@ def rank_sentences(
         central = centrality(vectors)
         tfidf_norm, central_norm = minmax(tfidf), minmax(central)
         relevance = config.tfidf_weight * tfidf_norm + (1 - config.tfidf_weight) * central_norm
-        for rank, (j, score) in enumerate(mmr_order(relevance, vectors, config.mmr_lambda), 1):
+        flags = [flags_of(sentences[kept[row]]) for row in rows]
+        for j, sentence_flags in enumerate(flags):
+            if META_DISCOURSE in sentence_flags:
+                relevance[j] = 0.0
+            elif PRONOUN_SUBJECT in sentence_flags:
+                relevance[j] *= config.pronoun_penalty
+
+        eligible = [j for j, f in enumerate(flags) if META_DISCOURSE not in f]
+        order = [
+            (eligible[i], score)
+            for i, score in mmr_order(relevance[eligible], vectors[eligible], config.mmr_lambda)
+        ]
+        order += [(j, 0.0) for j, f in enumerate(flags) if META_DISCOURSE in f]
+        for rank, (j, score) in enumerate(order, 1):
             ranked.append(
                 RankedSentence(
                     sentence=sentences[kept[rows[j]]],
@@ -213,6 +294,7 @@ def rank_sentences(
                     relevance=float(relevance[j]),
                     mmr_score=score,
                     mmr_rank=rank,
+                    flags=flags[j],
                 )
             )
     return ranked
@@ -272,10 +354,12 @@ def allocate(counts: Sequence[int], n: int) -> list[int]:
 def select(ranked: Sequence[RankedSentence], n: int) -> list[RankedSentence]:
     """The ``n`` sentences to ask about: each section's allocation, taken in MMR order.
 
+    Meta-discourse sentences are never selected and do not count toward a section's share.
     Returned in section order, then MMR rank.
     """
-    sections = sorted({r.sentence.section_index for r in ranked})
-    per_section = {s: [r for r in ranked if r.sentence.section_index == s] for s in sections}
+    eligible = [r for r in ranked if META_DISCOURSE not in r.flags]
+    sections = sorted({r.sentence.section_index for r in eligible})
+    per_section = {s: [r for r in eligible if r.sentence.section_index == s] for s in sections}
     for items in per_section.values():
         items.sort(key=lambda r: r.mmr_rank)
     shares = allocate([len(per_section[s]) for s in sections], n)

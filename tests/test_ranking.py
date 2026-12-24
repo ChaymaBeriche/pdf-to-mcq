@@ -6,10 +6,14 @@ import numpy as np
 import pytest
 
 from mcqgen.ranking import (
+    META_DISCOURSE,
+    PRONOUN_SUBJECT,
     RankingConfig,
     allocate,
     centrality,
     content_lemmas,
+    has_pronoun_subject,
+    is_meta_discourse,
     minmax,
     mmr_order,
     rank_sentences,
@@ -264,3 +268,107 @@ def test_select_takes_each_sections_share_in_mmr_order() -> None:
     assert [(r.sentence.section_index, r.mmr_rank) for r in chosen] == [(0, 1), (0, 2), (1, 1)]
     assert len(select(ranked, 1)) == 1
     assert select(ranked, 1)[0].sentence.section_index == 0  # the larger section
+
+
+# --- Demotion rules --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This paper proposes a new method for table recognition.",
+        "This article reviews recent work on enzymes.",
+        "This chapter covers the basics of probability.",
+        "In this section, the training procedure is explained.",
+        "The results are discussed in Section 5.",
+        "Details of both models are given in sections 3 and 4.",
+        "The rest of the paper is structured into four parts.",
+        "The paper is organized as follows.",
+        "The report is organised as follows.",
+        "Outline of the paper: the first part reviews related work.",
+        "We introduce a dataset of scanned receipts.",
+        "We present two variants of the encoder.",
+        "We describe the evaluation metrics below.",
+        "The experiments are reported in the next section.",
+    ],
+)
+def test_meta_discourse_is_detected(text: str) -> None:
+    assert is_meta_discourse(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Paper is made from wood pulp.",
+        "The paper mill releases waste water into the river.",
+        "Each section of the bridge carries two lanes.",
+        "Engineers presented the bridge design in 1998.",
+    ],
+)
+def test_topic_sentences_are_not_meta_discourse(text: str) -> None:
+    assert not is_meta_discourse(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It reduces the number of features before training.",
+        "They are trained on labelled examples.",
+        "This explains the drop in accuracy.",
+        "These are called support vectors.",
+        "She proposed the first neural network model.",
+        "He measured the speed of light.",
+        "Their method recognizes rows and columns together.",
+        "Its output is passed to the decoder.",
+    ],
+)
+def test_pronoun_subject_is_detected(text: str) -> None:
+    [sentence] = sentences_of([text])
+    assert has_pronoun_subject(sentence)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The model uses it twice during training.",  # pronoun object
+        "The model passes its output to the decoder.",  # possessive on the object
+        "This model reduces the number of features.",  # determiner, not a pronoun subject
+        "Paper is made from wood pulp.",
+    ],
+)
+def test_pronoun_that_is_not_the_subject_is_not_penalised(text: str) -> None:
+    [sentence] = sentences_of([text])
+    assert not has_pronoun_subject(sentence)
+
+
+DEMOTION_SECTION = [
+    "Enzymes speed up chemical reactions in living cells.",
+    "In this section, we describe how enzymes bind substrates.",  # meta-discourse
+    "They bind one specific substrate at an active site.",  # pronoun subject
+    "Temperature changes the rate at which enzymes work.",
+]
+
+
+def test_meta_discourse_gets_zero_relevance_and_is_never_selected() -> None:
+    ranked = rank_sentences(sentences_of(DEMOTION_SECTION), encoder=fake_encoder)
+    meta = next(r for r in ranked if r.sentence.text == DEMOTION_SECTION[1])
+    assert meta.flags == (META_DISCOURSE,)
+    assert meta.relevance == 0
+    assert meta.mmr_rank == len(ranked)  # ranked last
+    assert all(META_DISCOURSE not in r.flags for r in select(ranked, 10))
+    assert len(select(ranked, 10)) == 3
+
+
+def test_pronoun_subject_relevance_is_multiplied_by_the_penalty() -> None:
+    sentences = sentences_of(DEMOTION_SECTION)
+    plain = rank_sentences(sentences, RankingConfig(pronoun_penalty=1.0), encoder=fake_encoder)
+    penalised = rank_sentences(sentences, RankingConfig(pronoun_penalty=0.5), encoder=fake_encoder)
+    by_text = {r.sentence.text: r for r in plain}
+    for r in penalised:
+        before = by_text[r.sentence.text]
+        if r.sentence.text == DEMOTION_SECTION[2]:
+            assert r.flags == (PRONOUN_SUBJECT,)
+            assert r.relevance == pytest.approx(0.5 * before.relevance)
+        else:
+            assert r.relevance == pytest.approx(before.relevance)
+    assert [r.flags for r in penalised if r.sentence.text == DEMOTION_SECTION[0]] == [()]

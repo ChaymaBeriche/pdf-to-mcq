@@ -102,10 +102,14 @@ class RankedSentence:
             sentences.
         tfidf_norm: ``tfidf`` min-max normalised among its section's kept sentences.
         centrality_norm: ``centrality`` min-max normalised the same way.
-        relevance: ``w * tfidf_norm + (1 - w) * centrality_norm``.
+        relevance: ``w * tfidf_norm + (1 - w) * centrality_norm``, set to 0 for
+            meta-discourse and multiplied by the pronoun penalty for a pronoun subject.
         mmr_score: ``lambda * relevance - (1 - lambda) * redundancy`` when it was picked,
             redundancy being its highest cosine similarity to the sentences picked before.
-        mmr_rank: 1-based order in which MMR picked it within its section.
+        mmr_rank: 1-based order in which MMR picked it within its section; meta-discourse
+            sentences are left out of MMR and ranked after all the others.
+        flags: why the ranking demoted it, for the app to show: "meta_discourse" (talks
+            about the document, never selected) and/or "pronoun_subject" (penalised).
     """
 
     sentence: Sentence
@@ -116,3 +120,4 @@ class RankedSentence:
     relevance: float
     mmr_score: float
     mmr_rank: int
+    flags: tuple[str, ...] = ()

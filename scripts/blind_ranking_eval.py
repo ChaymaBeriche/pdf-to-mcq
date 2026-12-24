@@ -25,6 +25,7 @@ import sys
 from itertools import combinations
 from pathlib import Path
 
+from mcqgen.ranking import META_DISCOURSE
 from mcqgen.schemas import RankedSentence
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,8 +41,13 @@ _LABEL = re.compile(r"^Label:\s*(.*?)\s*$", re.IGNORECASE)
 
 
 def top_k_by_method(items: list[RankedSentence], k: int) -> dict[str, list[RankedSentence]]:
-    """Each method's top k among one section's ranked sentences; ties keep reading order."""
-    by_position = sorted(items, key=lambda r: r.sentence.position)
+    """Each method's top k among one section's ranked sentences; ties keep reading order.
+
+    Meta-discourse sentences are never selectable, so no method may pick them; the pronoun
+    penalty is part of combined relevance, so only combined + MMR feels it.
+    """
+    selectable = [r for r in items if META_DISCOURSE not in r.flags]
+    by_position = sorted(selectable, key=lambda r: r.sentence.position)
     return {
         "tfidf": sorted(by_position, key=lambda r: -r.tfidf)[:k],
         "centrality": sorted(by_position, key=lambda r: -r.centrality)[:k],
