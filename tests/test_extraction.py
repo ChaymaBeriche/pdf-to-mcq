@@ -13,6 +13,7 @@ from mcqgen.extraction import (
     SHREDDED_MATH,
     TITLE_SLIDE,
     ExtractionConfig,
+    PageRangeError,
     RawBlock,
     document_vocabulary,
     extract_document,
@@ -351,3 +352,30 @@ def test_reading_order_reads_two_columns_one_after_the_other() -> None:
     # Paragraph gaps line up across the columns, but the gutter is wider.
     rects = [(10, 10, 280, 100), (10, 105, 280, 200), (300, 10, 580, 100), (300, 105, 580, 200)]
     assert reading_order(rects) == [0, 1, 2, 3]
+
+
+def test_page_range_reads_only_those_pages(tmp_path: Path) -> None:
+    pages = [[(72, 40, f"Machine Learning Notes, week {n + 1}", 9), body(n)] for n in range(6)]
+    path = make_pdf(tmp_path / "doc.pdf", pages)
+
+    document = extract_document(path, pages=(2, 5))
+
+    # Pages keep their numbers in the whole PDF; the header is found among the pages read.
+    assert texts(document) == [body(n)[2] for n in range(1, 5)]
+    assert [block.page for section in document.sections for block in section.blocks] == [
+        2,
+        3,
+        4,
+        5,
+    ]
+    assert (document.sections[0].first_page, document.sections[0].last_page) == (2, 5)
+    assert document.stats.pages == 4
+    assert document.stats.dropped[HEADER_FOOTER] == 4
+
+
+@pytest.mark.parametrize("pages", [(0, 2), (3, 2), (5, 7)])
+def test_page_range_outside_the_document(tmp_path: Path, pages: tuple[int, int]) -> None:
+    path = make_pdf(tmp_path / "doc.pdf", [[body(n)] for n in range(6)])
+
+    with pytest.raises(PageRangeError, match="not within the document's pages 1-6"):
+        extract_document(path, pages=pages)

@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from mcqgen!")
+"""Automatic multiple-choice question generation from PDFs."""

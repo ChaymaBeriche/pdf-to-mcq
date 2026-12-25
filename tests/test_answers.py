@@ -23,6 +23,9 @@ from mcqgen.answers import (
     other_entries,
     rejection_reason,
     score_candidates,
+    shared_lemmas,
+    shares_most_lemmas,
+    stem,
     trim,
 )
 from mcqgen.ranking import tfidf_salience, tfidf_weights
@@ -324,3 +327,35 @@ def test_tfidf_weights_average_to_ranking_salience() -> None:
     for w, s in zip(weights.per_sentence, salience, strict=True):
         assert (sum(w.values()) / len(w) if w else 0.0) == pytest.approx(s)
     assert weights.max_idf == pytest.approx(max(max(w.values()) for w in weights.per_sentence if w))
+
+
+# --- Stem-aware overlap -----------------------------------------------------------------------
+
+
+def test_words_of_one_family_share_a_stem() -> None:
+    assert stem("convolutional") == stem("convolution") == stem("convolutions")
+    assert shares_most_lemmas({"convolution"}, {"convolutional"})
+    assert not shares_most_lemmas({"convolution"}, {"network"})
+
+
+def test_dilated_convolutions_overlaps_on_one_of_two_words() -> None:
+    candidate = {"dilate", "convolution"}  # "dilated convolutions"
+    answer = {"convolutional", "neural", "network"}  # "convolutional neural network"
+
+    assert shared_lemmas(candidate, answer) == (1, 2)
+    assert shared_lemmas(answer, candidate) == (1, 3)
+    # Exactly half is only a hint, not "most": the lemma overlap filter still lets it through.
+    assert not shares_most_lemmas(candidate, answer)
+    assert not shares_most_lemmas(answer, candidate)
+
+
+def test_generic_nouns_still_do_not_count_with_stems() -> None:
+    assert shared_lemmas({"model", "convolution"}, {"models", "convolutional"}) == (1, 1)
+
+
+def test_answer_leak_through_a_word_of_the_same_family() -> None:
+    sentence = one("The network stacks convolutions to build deep convolutional models.")
+
+    assert rejection_reason(token_span(sentence, "convolutions"), CONCEPT, sentence) == (
+        ANSWER_LEAK
+    )

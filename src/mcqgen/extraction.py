@@ -10,7 +10,7 @@ import re
 import unicodedata
 import warnings
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -578,10 +578,10 @@ def block_text(block: RawBlock, is_word: Callable[[str], bool] = in_wordnet) -> 
 # --- Document --------------------------------------------------------------------------------
 
 
-def find_scanned_pages(pdf: pymupdf.Document, config: ExtractionConfig) -> list[int]:
-    """Pages with almost no text but with images: probably scanned."""
+def find_scanned_pages(pages: Iterable[pymupdf.Page], config: ExtractionConfig) -> list[int]:
+    """Pages with almost no text but with images: probably scanned (1-based numbers)."""
     scanned = []
-    for page in pdf:
+    for page in pages:
         if len(page.get_text().strip()) < config.scanned_max_chars and (
             page.get_images() or page.get_image_info()
         ):
@@ -650,17 +650,43 @@ def _to_block(block: RawBlock, is_word: Callable[[str], bool]) -> Block:
     return Block(text, block.page, section_index=-1, font_size=block.font_size)
 
 
-def extract_document(path: str | Path, config: ExtractionConfig | None = None) -> Document:
+class PageRangeError(ValueError):
+    """A page range outside the document."""
+
+
+def check_page_range(pages: tuple[int, int], page_count: int) -> None:
+    """Raise ``PageRangeError`` unless ``pages`` is (first, last), 1-based, inclusive, within the
+    document's ``page_count`` pages."""
+    first, last = pages
+    if not 1 <= first <= last <= page_count:
+        raise PageRangeError(
+            f"page range {first}-{last} is not within the document's pages 1-{page_count}"
+        )
+
+
+def extract_document(
+    path: str | Path,
+    config: ExtractionConfig | None = None,
+    pages: tuple[int, int] | None = None,
+) -> Document:
     """Extract the cleaned text blocks of a PDF, grouped into chapters.
 
-    Warns (``UserWarning``) about pages that look scanned, without failing.
+    ``pages`` is (first, last), 1-based and inclusive: only those pages are read, blocks keep
+    their page numbers in the whole PDF, and headers and footers are found among the pages
+    read (``ExtractionStats.pages`` counts them). Warns (``UserWarning``) about pages that
+    look scanned, without failing.
     """
     config = config or ExtractionConfig()
     path = Path(path)
     with pymupdf.open(path) as pdf:
-        n_pages = pdf.page_count
-        raw = [block for page in pdf for block in read_page_blocks(page)]
-        scanned = find_scanned_pages(pdf, config)
+        if pages is None:
+            pages = (1, pdf.page_count)
+        check_page_range(pages, pdf.page_count)
+        first_page, last_page = pages
+        n_pages = last_page - first_page + 1
+        read = [pdf[number - 1] for number in range(first_page, last_page + 1)]
+        raw = [block for page in read for block in read_page_blocks(page)]
+        scanned = find_scanned_pages(read, config)
     for page in scanned:
         warnings.warn(
             f"{path.name}: page {page} has almost no text but has images; probably scanned",
@@ -684,8 +710,8 @@ def extract_document(path: str | Path, config: ExtractionConfig | None = None) -
             pipeline.blocks = pipeline.blocks[:i]
             break
 
-    last_page = references_page or n_pages
-    sections = _build_sections(pipeline, 1, last_page, config, is_word)
+    last_page = references_page or last_page
+    sections = _build_sections(pipeline, first_page, last_page, config, is_word)
     for index, section in enumerate(sections):
         kept = []
         for block in section.blocks:

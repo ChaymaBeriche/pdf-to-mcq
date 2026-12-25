@@ -26,11 +26,16 @@ for it. The pool is returned for the distractor stage.
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from spacy.tokens import Span
 
 from mcqgen.ranking import RankingConfig, content_lemma, tfidf_weights
 from mcqgen.schemas import AnswerExtraction, AnswerSpan, RankedSentence, Sentence, SentenceAnswers
+
+if TYPE_CHECKING:
+    from nltk.stem.snowball import SnowballStemmer
 
 CONCEPT = "CONCEPT"
 NER = "ner"
@@ -251,8 +256,42 @@ def occurrences(text: str, sentence_text: str) -> int:
     return len(re.findall(pattern, sentence_text, re.IGNORECASE))
 
 
+@lru_cache(maxsize=1)
+def _snowball() -> "SnowballStemmer":
+    from nltk.stem.snowball import SnowballStemmer
+
+    return SnowballStemmer("english")
+
+
+@lru_cache(maxsize=16384)
+def stem(word: str) -> str:
+    """The Snowball (English) stem of a word: "convolutional" and "convolutions" both give
+    "convolut", where their lemmas ("convolutional", "convolution") differ."""
+    return _snowball().stem(word)
+
+
+def shared_lemmas(own: Iterable[str], other: Iterable[str]) -> tuple[int, int]:
+    """(shared, total): how many of ``own``'s distinct content lemmas, generic nouns left
+    out, are in ``other``, and how many there are. A lemma is in ``other`` when it is one of
+    its lemmas or has the Snowball stem of one: words of one family count as the same."""
+    lemmas = set(own) - GENERIC_NOUNS
+    other = set(other)
+    other_stems = {stem(lemma) for lemma in other}
+    shared = sum(lemma in other or stem(lemma) in other_stems for lemma in lemmas)
+    return shared, len(lemmas)
+
+
+def shares_most_lemmas(own: Iterable[str], other: Iterable[str]) -> bool:
+    """More than half of ``own``'s distinct content lemmas, generic nouns left out, are in
+    ``other``, as lemmas or Snowball stems (``shared_lemmas``). False when ``own`` has no such
+    lemma."""
+    shared, total = shared_lemmas(own, other)
+    return total > 0 and 2 * shared > total
+
+
 def leaks_answer(span: Span, sentence: Sentence) -> bool:
-    """More than half of the span's distinct content lemmas occur again outside the span.
+    """More than half of the span's distinct content lemmas occur again outside the span, as
+    the same lemma or a word with the same Snowball stem ("[convolutions] ... convolutional").
 
     The question would show the answer elsewhere: "concentrate on [region] ... ignoring
     regions" (1 of 1), "TableBank (TB): [TableBank model] recognizes..." (1 of 1, "model"
@@ -265,13 +304,12 @@ def leaks_answer(span: Span, sentence: Sentence) -> bool:
     if sentence.span is None:
         return False
     own = {lemma for token in span if (lemma := content_lemma(token)) is not None}
-    own -= GENERIC_NOUNS
-    if not own:
-        return False
     outside = {
-        content_lemma(token) for token in sentence.span if not span.start <= token.i < span.end
+        lemma
+        for token in sentence.span
+        if not span.start <= token.i < span.end and (lemma := content_lemma(token)) is not None
     }
-    return 2 * len(own & outside) > len(own)
+    return shares_most_lemmas(own, outside)
 
 
 _BRACKETS = {")": "(", "]": "[", "}": "{", "”": "“"}

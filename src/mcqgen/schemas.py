@@ -1,7 +1,7 @@
 """Data structures shared between pipeline stages."""
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from spacy.tokens import Span
@@ -219,3 +219,123 @@ class FilterResult:
     qa_score: float | None = None
     f1: float | None = None
     attempt: int = 1
+
+
+@dataclass
+class Distractor:
+    """A wrong option.
+
+    Attributes:
+        text: the option text.
+        similarity: cosine similarity of its MiniLM embedding to the answer's.
+        source: "pool" for another candidate answer of the document, "generated" for a
+            nearby numeric value.
+    """
+
+    text: str
+    similarity: float
+    source: str
+
+
+@dataclass
+class MCQ:
+    """A finished multiple-choice question.
+
+    Attributes:
+        question: the question text.
+        answer: the correct answer, with offsets inside ``sentence``.
+        distractors: the wrong options, in the order chosen (best first).
+        options: the answer and the distractors, shuffled with a seed fixed per question.
+        correct_index: index of the answer in ``options``.
+        sentence: the source sentence.
+        page: 1-based page of the source sentence.
+        section_index: index of its section in ``Document.sections``.
+    """
+
+    question: str
+    answer: AnswerSpan
+    distractors: list[Distractor]
+    options: list[str]
+    correct_index: int
+    sentence: str
+    page: int
+    section_index: int
+
+
+@dataclass
+class QuizStats:
+    """What each stage kept, for one quiz.
+
+    Attributes:
+        pages: pages read.
+        requested: MCQs asked for (``n``).
+        sentences_total: sentences found by segmentation, kept and dropped.
+        sentences_kept: sentences a question can be built from.
+        selected: candidate sentences chosen by ranking: ``ceil(oversample * requested)``,
+            or fewer when the document has fewer selectable sentences.
+        with_answers: selected sentences with an answer.
+        questions_generated: questions generated, second chances included.
+        accepted_first: sentences whose first question passed the filter.
+        recovered: sentences whose first question failed but a second chance passed.
+        duplicates: passed questions rejected as duplicates of better-ranked ones.
+        accepted: questions accepted by the filter, duplicates removed.
+        mcqs: finished MCQs kept, at most ``requested``.
+        rejected_first: first-attempt filter rejections, by reason.
+        dropped: selected sentences that gave no kept MCQ, by reason: "no_answer", the
+            filter's reason for the last question tried, "insufficient_distractors", or
+            "surplus" for an MCQ built but not among the ``requested`` best-ranked;
+            ``selected == mcqs + sum(dropped.values())``.
+        shortfall: None when ``mcqs == requested``, else why fewer were produced.
+    """
+
+    pages: int = 0
+    requested: int = 0
+    sentences_total: int = 0
+    sentences_kept: int = 0
+    selected: int = 0
+    with_answers: int = 0
+    questions_generated: int = 0
+    accepted_first: int = 0
+    recovered: int = 0
+    duplicates: int = 0
+    accepted: int = 0
+    mcqs: int = 0
+    rejected_first: dict[str, int] = field(default_factory=dict)
+    dropped: dict[str, int] = field(default_factory=dict)
+    shortfall: str | None = None
+
+
+@dataclass
+class QuizMetadata:
+    """Where a quiz comes from and how it was made, to reproduce it.
+
+    Attributes:
+        source: file name of the PDF.
+        page_range: (first, last) pages read, 1-based and inclusive; None for all pages.
+        n_requested: questions asked for.
+        qg_model_path: the question generation model folder, as configured.
+        config: the full ``PipelineConfig`` used, as a dict.
+        git_commit: commit of the code that made it; None outside a git checkout.
+        git_dirty: whether tracked files had uncommitted changes; None outside a checkout.
+        created_at: ISO 8601 UTC timestamp.
+        version: version of the mcqgen package.
+    """
+
+    source: str
+    page_range: tuple[int, int] | None
+    n_requested: int
+    qg_model_path: str
+    config: dict[str, Any]
+    git_commit: str | None
+    git_dirty: bool | None
+    created_at: str
+    version: str
+
+
+@dataclass
+class Quiz:
+    """The MCQs generated from one PDF, with how they were made and per-stage counts."""
+
+    mcqs: list[MCQ]
+    metadata: QuizMetadata
+    stats: QuizStats

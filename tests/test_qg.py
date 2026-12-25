@@ -186,6 +186,17 @@ def test_generate_with_no_items() -> None:
     assert generator.generate([]) == []
 
 
+@pytest.mark.parametrize("show", [True, False])
+def test_progress_bar_can_be_hidden(show: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    assert in_batches(["a", "b", "c"], 2, lambda texts: texts, show_progress=show) == [
+        "a",
+        "b",
+        "c",
+    ]
+
+    assert ("Generating" in capsys.readouterr().err) is show
+
+
 def test_a_batch_with_the_wrong_number_of_outputs_is_an_error() -> None:
     with pytest.raises(ValueError):
         in_batches(["a", "b", "c"], 2, lambda texts: texts[:1])

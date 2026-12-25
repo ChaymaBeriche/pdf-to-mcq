@@ -391,16 +391,31 @@ def allocate(counts: Sequence[int], n: int) -> list[int]:
     return allocation
 
 
+def _eligible_by_section(ranked: Sequence[RankedSentence]) -> dict[int, list[RankedSentence]]:
+    """Each section's selectable sentences (not meta-discourse), in MMR order, sections in
+    order."""
+    eligible = [r for r in ranked if META_DISCOURSE not in r.flags]
+    sections = sorted({r.sentence.section_index for r in eligible})
+    per_section = {s: [r for r in eligible if r.sentence.section_index == s] for s in sections}
+    for items in per_section.values():
+        items.sort(key=lambda r: r.mmr_rank)
+    return per_section
+
+
+def section_quotas(ranked: Sequence[RankedSentence], n: int) -> dict[int, int]:
+    """How many of ``n`` questions each section gets (``allocate`` over each section's
+    selectable sentences), by section index."""
+    per_section = _eligible_by_section(ranked)
+    shares = allocate([len(items) for items in per_section.values()], n)
+    return dict(zip(per_section, shares, strict=True))
+
+
 def select(ranked: Sequence[RankedSentence], n: int) -> list[RankedSentence]:
     """The ``n`` sentences to ask about: each section's allocation, taken in MMR order.
 
     Meta-discourse sentences are never selected and do not count toward a section's share.
     Returned in section order, then MMR rank.
     """
-    eligible = [r for r in ranked if META_DISCOURSE not in r.flags]
-    sections = sorted({r.sentence.section_index for r in eligible})
-    per_section = {s: [r for r in eligible if r.sentence.section_index == s] for s in sections}
-    for items in per_section.values():
-        items.sort(key=lambda r: r.mmr_rank)
-    shares = allocate([len(per_section[s]) for s in sections], n)
-    return [r for s, share in zip(sections, shares, strict=True) for r in per_section[s][:share]]
+    per_section = _eligible_by_section(ranked)
+    quotas = section_quotas(ranked, n)
+    return [r for s, items in per_section.items() for r in items[: quotas[s]]]

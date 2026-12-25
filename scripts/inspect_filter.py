@@ -1,32 +1,22 @@
 """Run the whole pipeline with the question filter on every sample PDF and print the verdicts.
 
-Extraction -> segmentation -> ranking (N questions) -> answers -> question generation ->
-filter (with second chances) -> duplicate removal. For each question tried, prints
-ACCEPT or REJECT(reason), the attempt, the question, our answer and, for questions that
-reached the QA check, the QA model's answer, its score and the F1. At the end, prints per
-PDF the filter's counts. samples/ is gitignored: the sample PDFs are private.
+Runs ``Pipeline`` without over-generation (settings from configs/pipeline.toml): extraction
+-> segmentation -> ranking (N questions) -> answers -> question generation -> filter (with
+second chances) -> duplicate removal (-> distractors, not shown). For each question tried,
+prints ACCEPT or REJECT(reason), the attempt, the question, our answer and, for questions
+that reached the QA check, the QA model's answer, its score and the F1. At the end, prints
+per PDF the filter's counts. samples/ is gitignored: the sample PDFs are private.
 
 Usage: uv run python scripts/inspect_filter.py [N] [PDF name filter]
 """
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
-from mcqgen.answers import extract_answers
-from mcqgen.extraction import extract_document
-from mcqgen.filtering import (
-    REASONS,
-    FilterResult,
-    FilterSummary,
-    QAModel,
-    SentenceOutcome,
-    generate_and_filter,
-    remove_duplicates,
-    summarise,
-)
-from mcqgen.qg import QuestionGenerator
-from mcqgen.ranking import rank_sentences, select
-from mcqgen.segmentation import segment_document
+from mcqgen.config import load_config
+from mcqgen.filtering import REASONS, FilterResult, FilterSummary, SentenceOutcome, summarise
+from mcqgen.pipeline import Pipeline
 
 ROOT = Path(__file__).resolve().parent.parent
 PDF_DIR = ROOT / "samples" / "pdfs"
@@ -67,16 +57,15 @@ def main() -> None:
     pdfs = [pdf for pdf in sorted(PDF_DIR.glob("*.pdf")) if only in pdf.stem]
     if not pdfs:
         sys.exit(f"no PDF in {PDF_DIR}")
-    generator = QuestionGenerator()
-    qa = QAModel()
+    config = load_config()
+    # Exactly N candidates, every one shown: no over-generation.
+    pipeline = Pipeline(replace(config, quiz=replace(config.quiz, oversample=1.0)))
     summaries: list[tuple[str, FilterSummary]] = []
     for pdf in pdfs:
-        sentences = segment_document(extract_document(pdf))
-        extraction = extract_answers(sentences, select(rank_sentences(sentences), n))
-        outcomes = generate_and_filter(extraction.answers, sentences, generator.generate, qa)
-        remove_duplicates(outcomes)
+        outcomes = pipeline.run(pdf, n).outcomes
         show(pdf.name, outcomes)
         summaries.append((pdf.name, summarise(outcomes)))
+    generator, qa = pipeline.generator, pipeline.qa
     print(f"\nQG model: {generator.model_path} on {generator.device}")
     print(f"QA model: {qa.model_name} on {qa.device}")
 

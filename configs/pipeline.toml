@@ -1,0 +1,76 @@
+# Settings of the MCQ generation pipeline (mcqgen generate --config ...).
+#
+# Each table is one stage's config dataclass; the values below are the code's defaults.
+# A missing key keeps its default, an unknown key is an error. Each setting is documented
+# on its dataclass: QuizConfig, ExtractionConfig, SegmentationConfig, RankingConfig,
+# AnswerConfig, QGConfig, QAConfig, FilterConfig and DistractorConfig.
+
+[quiz]
+# ceil(oversample * n) candidate sentences go through the pipeline; the n best MCQs are kept.
+oversample = 2.0
+# "page" (by page, then position on the page) or "ranking" (section, then MMR rank).
+order = "page"
+
+[extraction]
+header_footer_min_share = 0.35
+header_footer_min_pages = 3
+min_letter_share = 0.5
+max_short_line_share = 0.5
+short_line_chars = 2
+max_single_char_token_share = 0.5
+min_tokens_for_spacing = 4
+link_line_share = 0.5
+scanned_max_chars = 25
+title_slide_window = 6
+
+[segmentation]
+min_words = 5
+max_words = 60
+min_known_share = 0.75
+min_alpha_share = 0.6
+min_document_count = 2
+
+[ranking]
+tfidf_weight = 0.5
+tfidf_min_df = 2
+mmr_lambda = 0.7
+pronoun_penalty = 0.5
+
+[answers]
+max_tokens = 6
+max_sentence_share = 0.5
+min_letters = 2
+min_alpha_share = 0.5
+definition_score = 1.5
+entity_score = 0.6
+numeric_entity_score = 0.5
+min_distractors = 3
+few_distractors_penalty = 0.3
+alternatives = 2
+tfidf_min_df = 2
+
+[qg]
+# Relative to the project root.
+model_path = "outputs/t5-base-window/final"
+
+[qa]
+model_name = "deepset/roberta-base-squad2"
+batch_size = 32
+max_length = 512
+max_answer_tokens = 30
+
+[filtering]
+min_words = 4
+min_f1 = 0.5
+duplicate_threshold = 0.9
+max_attempts = 3
+
+[distractors]
+count = 3
+max_word_gap = 2
+max_word_ratio = 2.0
+min_similarity = 0.25
+max_similarity = 0.65
+mmr_lambda = 0.7
+seed = 0
+min_known_share = 0.75

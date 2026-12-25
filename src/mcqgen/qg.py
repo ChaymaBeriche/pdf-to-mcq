@@ -82,12 +82,19 @@ class GenerationSettings:
 # --- Batched generation (shared with training) -----------------------------------------------
 
 
-def in_batches(texts: Sequence[str], batch_size: int, generate_batch: BatchGenerator) -> list[str]:
-    """Run ``generate_batch`` on consecutive batches of ``texts``; one output per text."""
+def in_batches(
+    texts: Sequence[str],
+    batch_size: int,
+    generate_batch: BatchGenerator,
+    show_progress: bool = True,
+) -> list[str]:
+    """Run ``generate_batch`` on consecutive batches of ``texts``; one output per text. A
+    progress bar is shown unless ``show_progress`` is False."""
     from tqdm.auto import tqdm
 
     outputs: list[str] = []
-    for i in tqdm(range(0, len(texts), batch_size), desc="Generating", leave=False):
+    batches = range(0, len(texts), batch_size)
+    for i in tqdm(batches, desc="Generating", leave=False, disable=not show_progress):
         batch = list(texts[i : i + batch_size])
         generated = generate_batch(batch)
         if len(generated) != len(batch):
@@ -218,7 +225,7 @@ class QuestionGenerator:
 
     ``batch_generator`` replaces the model (for tests): it takes one batch of input strings
     and returns one question per input. ``settings`` defaults to the generation keys of the
-    model folder's train_config.toml.
+    model folder's train_config.toml. ``show_progress`` shows a progress bar over batches.
     """
 
     def __init__(
@@ -226,8 +233,10 @@ class QuestionGenerator:
         model_path: Path | str = DEFAULT_MODEL_PATH,
         settings: GenerationSettings | None = None,
         batch_generator: BatchGenerator | None = None,
+        show_progress: bool = True,
     ) -> None:
         self.model_path = Path(model_path)
+        self.show_progress = show_progress
         self.settings = settings or GenerationSettings.from_toml(self.model_path / CONFIG_FILE)
         self.device = "fake"
         if batch_generator is None:
@@ -250,7 +259,9 @@ class QuestionGenerator:
     def generate(self, items: Sequence[QGInput]) -> list[GeneratedQuestion]:
         """One question per item, in order, generated in batches of the configured size."""
         texts = [item.text for item in items]
-        questions = in_batches(texts, self.settings.per_device_batch_size, self._generate_batch)
+        questions = in_batches(
+            texts, self.settings.per_device_batch_size, self._generate_batch, self.show_progress
+        )
         return [
             GeneratedQuestion(
                 question=normalise_question(question),
