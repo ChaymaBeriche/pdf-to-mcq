@@ -238,6 +238,36 @@ class Distractor:
 
 
 @dataclass
+class MCQExplanation:
+    """Why an MCQ's sentence was chosen and how its question passed the filter.
+
+    Ranking scores are those of the source sentence's ``RankedSentence``; QA fields are
+    those of the accepted ``FilterResult``.
+
+    Attributes:
+        relevance: the sentence's relevance (TF-IDF and centrality, with penalties).
+        tfidf: mean TF-IDF weight of its content words.
+        centrality: cosine similarity to its section's centroid.
+        mmr_rank: 1-based order in which MMR picked it within its section.
+        flags: ranking flags ("meta_discourse", "pronoun_subject").
+        qa_answer: the QA model's answer to the question; None for no answer.
+        qa_score: the QA model's probability for that answer.
+        f1: SQuAD token F1 between ``qa_answer`` and the MCQ's answer.
+        attempt: 1 for the sentence's first answer, 2 and 3 for second chances.
+    """
+
+    relevance: float
+    tfidf: float
+    centrality: float
+    mmr_rank: int
+    flags: tuple[str, ...] = ()
+    qa_answer: str | None = None
+    qa_score: float | None = None
+    f1: float | None = None
+    attempt: int = 1
+
+
+@dataclass
 class MCQ:
     """A finished multiple-choice question.
 
@@ -250,6 +280,7 @@ class MCQ:
         sentence: the source sentence.
         page: 1-based page of the source sentence.
         section_index: index of its section in ``Document.sections``.
+        explanation: why it was chosen, set by the pipeline for the quiz's MCQs.
     """
 
     question: str
@@ -260,6 +291,11 @@ class MCQ:
     sentence: str
     page: int
     section_index: int
+    explanation: MCQExplanation | None = None
+
+
+# ``QuizStats.dropped`` reason for an MCQ built but not among the requested best-ranked.
+SURPLUS = "surplus"
 
 
 @dataclass

@@ -1,0 +1,19 @@
+# Streamlit settings for app/streamlit_app.py; read when the app is started from the
+# project root.
+
+[browser]
+gatherUsageStats = false
+
+[server]
+maxUploadSize = 100  # MB
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#2563eb"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f9"
+textColor = "#1f2937"
+font = "sans-serif"

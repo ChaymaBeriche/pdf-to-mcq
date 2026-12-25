@@ -220,6 +220,11 @@ def test_generate_quiz_end_to_end(stages: FakeStages, pdf: Path) -> None:
         assert {d.text for d in mcq.distractors} <= set(POOL["CONCEPT"]) - {mcq.answer.text}
     assert quiz.mcqs[1].answer.text == "membrane"  # second chance
     assert [m.page for m in quiz.mcqs] == [2, 2, 3]
+    for mcq in quiz.mcqs:
+        e = mcq.explanation
+        assert e is not None
+        assert e.mmr_rank >= 1 and e.f1 is not None and e.qa_score is not None
+    assert [m.explanation.attempt for m in quiz.mcqs] == [1, 2, 1]
 
     s = quiz.stats
     # 7 requested, ceil(2.0 * 7) = 14 candidates wanted, but the document has only 7.

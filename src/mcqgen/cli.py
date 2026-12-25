@@ -12,7 +12,7 @@ import typer
 from mcqgen.config import DEFAULT_CONFIG_PATH, ConfigError, PipelineConfig, load_config
 from mcqgen.export import ExportFormat, export
 from mcqgen.extraction import PageRangeError
-from mcqgen.schemas import Quiz
+from mcqgen.schemas import SURPLUS, Quiz
 
 if TYPE_CHECKING:
     from mcqgen.pipeline import Pipeline
@@ -87,7 +87,11 @@ class StageTimer:
 def summary(quiz: Quiz, durations: dict[str, float]) -> str:
     s, m = quiz.stats, quiz.metadata
     pages = f"pages {m.page_range[0]}-{m.page_range[1]}" if m.page_range else "all pages"
-    dropped = ", ".join(f"{reason} {n}" for reason, n in s.dropped.items()) or "none"
+    # Surplus MCQs were built fine, just not among the best-ranked: not a drop.
+    surplus = s.dropped.get(SURPLUS, 0)
+    dropped = (
+        ", ".join(f"{reason} {n}" for reason, n in s.dropped.items() if reason != SURPLUS) or "none"
+    )
     lines = [
         "Summary",
         f"  source          {m.source} ({pages}, {s.pages} read)",
@@ -96,7 +100,8 @@ def summary(quiz: Quiz, durations: dict[str, float]) -> str:
         f"{s.with_answers} with an answer",
         f"  questions       {s.questions_generated} generated: {s.accepted_first} accepted "
         f"first, {s.recovered} recovered, {s.duplicates} duplicates -> {s.accepted} accepted",
-        f"  MCQs            {s.mcqs} of {s.requested} requested",
+        f"  MCQs            {s.mcqs} of {s.requested} requested "
+        f"({s.mcqs + surplus} built, {surplus} surplus)",
         f"  dropped         {dropped}",
     ]
     if durations:

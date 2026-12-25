@@ -43,9 +43,11 @@ from mcqgen.qg import PROJECT_ROOT, QGInput, QuestionGenerator
 from mcqgen.ranking import Encoder, encode, rank_sentences, section_quotas, select
 from mcqgen.schemas import (
     MCQ,
+    SURPLUS,
     AnswerExtraction,
     Document,
     GeneratedQuestion,
+    MCQExplanation,
     Quiz,
     QuizMetadata,
     QuizStats,
@@ -65,7 +67,6 @@ STAGES = ("extraction", "segmentation", "ranking", "answers", "questions", "dist
 DONE = "done"
 
 NO_ANSWER = "no_answer"
-SURPLUS = "surplus"
 
 
 class Generator(Protocol):
@@ -222,6 +223,9 @@ class Pipeline:
         )
         ranks = {id(o.answers.ranked.sentence): o.answers.ranked for o in outcomes}
         kept = order_mcqs(keep_best(results, ranks, ranked, n_questions), ranks, config.quiz.order)
+        for result in kept:
+            if result.mcq is not None:
+                result.mcq.explanation = explain(result, ranks)
         if progress is not None:
             progress(DONE, 1.0)
         return PipelineRun(
@@ -316,6 +320,23 @@ def order_mcqs(
         return sentence.section_index, rank.mmr_rank
 
     return sorted(results, key=key)
+
+
+def explain(result: DistractorOutcome, ranks: RankLookup) -> MCQExplanation:
+    """Why a result's sentence was chosen (ranking) and how its question passed (QA)."""
+    rank = _rank(result, ranks)
+    verdict = result.result
+    return MCQExplanation(
+        relevance=rank.relevance,
+        tfidf=rank.tfidf,
+        centrality=rank.centrality,
+        mmr_rank=rank.mmr_rank,
+        flags=tuple(rank.flags),
+        qa_answer=verdict.qa_answer,
+        qa_score=verdict.qa_score,
+        f1=verdict.f1,
+        attempt=verdict.attempt,
+    )
 
 
 # --- Statistics and provenance ---------------------------------------------------------------

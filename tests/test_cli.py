@@ -201,3 +201,19 @@ def test_shortfall_is_reported(
     assert (
         "Warning: requested 10, produced 2: document too small or too many drops" in result.output
     )
+
+
+def test_summary_shows_accepted_and_surplus_separately(quiz: Quiz) -> None:
+    # sample 3.pdf with --n 10: 15 accepted first + 1 recovered = 16 accepted, 10 kept, 6
+    # built but not among the 10 best-ranked.
+    s = quiz.stats
+    s.requested, s.selected, s.questions_generated = 10, 20, 26
+    s.accepted_first, s.recovered, s.duplicates, s.accepted, s.mcqs = 15, 1, 0, 16, 10
+    s.dropped = {"surplus": 6, "not_answerable": 3, "answer_leak": 1}
+
+    text = cli.summary(quiz, {})
+
+    assert "15 accepted first, 1 recovered, 0 duplicates -> 16 accepted" in text
+    assert "MCQs            10 of 10 requested (16 built, 6 surplus)" in text
+    assert "dropped         not_answerable 3, answer_leak 1\n" in text + "\n"
+    assert "-> 6 accepted" not in text
