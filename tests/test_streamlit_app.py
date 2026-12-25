@@ -10,7 +10,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from mcqgen import webapp
-from mcqgen.schemas import Quiz
+from mcqgen.schemas import MCQExplanation, Quiz
 from tests.conftest import make_mcq, make_quiz
 from tests.test_webapp import TEXT, FakePipeline, make_pdf, no_mcq_quiz
 
@@ -201,8 +201,9 @@ def test_quiz_scoring_and_try_again(models: Models) -> None:
 
     assert at.session_state["submitted"] is True
     assert score(at) == "1 / 3"
-    assert len(at.success) == 1
-    assert [e.value.split(" (")[0] for e in at.error] == [
+    quiz_tab = at.tabs[1]
+    assert len(quiz_tab.success) == 1
+    assert [e.value.split(" (")[0] for e in quiz_tab.error] == [
         "Wrong. The answer is A. chlorophyll",
         "Wrong. The answer is C. membrane",
     ]
@@ -254,3 +255,136 @@ def test_a_new_generation_replaces_the_quiz_and_resets_its_state(models: Models)
     assert at.session_state["quiz_id"] == 2
     assert len(at.session_state["quiz"].mcqs) == 1
     assert at.session_state["excluded"] == set()
+
+
+# --- Review: badges, filter and editing --------------------------------------------------------
+
+
+def with_explanations(quiz: Quiz) -> Quiz:
+    """The quiz with explanations: Q2 (index 1) has a low QA confidence, the others not."""
+    for i, mcq in enumerate(quiz.mcqs):
+        mcq.explanation = MCQExplanation(
+            relevance=0.8, tfidf=4.0, centrality=0.7, mmr_rank=i + 1, tfidf_norm=0.9,
+            centrality_norm=0.2, qa_answer=mcq.answer.text, qa_score=0.1 if i == 1 else 0.9,
+            f1=1.0,
+        )  # fmt: skip
+    return quiz
+
+
+def markdown_text(at: AppTest) -> str:
+    return "\n".join(m.value for m in at.markdown)
+
+
+def edit(at: AppTest, i: int, **fields: str) -> AppTest:
+    """Open the editor of question ``i``, type ``fields`` and click Save."""
+    qid = at.session_state["quiz_id"]
+    at.button(key=f"edit-{qid}-{i}").click()
+    at.run()
+    for name, text in fields.items():
+        at.text_input(key=f"edit-{qid}-{i}-{name}").set_value(text)
+    at.button(key=f"save-{qid}-{i}").click()
+    at.run()
+    assert not at.exception
+    return at
+
+
+def test_explanation_badges_and_technical_details(models: Models) -> None:
+    models.fake.quiz = with_explanations(three_questions())
+    at = generate(upload(start()))
+
+    assert at.warning[0].value == "1 question may need checking."
+    text = markdown_text(at)
+    assert text.count("⚠ Check this question") == 1
+    assert "The second model was not sure of its answer" in text
+    assert text.count("Chosen because it contains key terms of the document.") == 3
+    assert text.count("The answer was confirmed by a second model.") == 2
+    details = [e for e in at.expander if e.label == "Technical details"]
+    assert len(details) == 3
+    assert not details[0].proto.expanded  # closed by default
+
+
+def test_only_questions_to_check(models: Models) -> None:
+    models.fake.quiz = with_explanations(three_questions())
+    at = generate(upload(start()))
+    qid = at.session_state["quiz_id"]
+    at.checkbox(key=f"exclude-{qid}-0").check()
+    at.run()
+
+    at.toggle(key="only_to_check").set_value(True)
+    at.run()
+
+    shown = [b.key for b in at.button if b.key and b.key.startswith(f"edit-{qid}-")]
+    assert shown == [f"edit-{qid}-1"]
+    assert "What do plants capture light with?" in markdown_text(at)
+    assert "Which organelle makes ATP?" not in markdown_text(at)
+    # A hidden question keeps its exclusion.
+    assert at.session_state["excluded"] == {0}
+    assert "organelle" not in at.session_state["exports"]["gift"]
+
+    at.toggle(key="only_to_check").set_value(False)
+    at.run()
+    assert at.checkbox(key=f"exclude-{qid}-0").value is True
+    assert len([b for b in at.button if b.key and b.key.startswith(f"edit-{qid}-")]) == 3
+
+
+def test_valid_edit_is_used_by_export_and_quiz(models: Models) -> None:
+    at = generate(upload(start()))
+    qid = at.session_state["quiz_id"]
+
+    edit(at, 0, question="Which organelle produces ATP?", wrong0="nucleus")
+
+    assert set(at.session_state["edits"]) == {0}
+    assert "Edited by you" in markdown_text(at)
+    exports = at.session_state["exports"]
+    mcqs = json.loads(exports["json"])["mcqs"]
+    assert (mcqs[0]["question"], mcqs[0]["edited"], mcqs[1]["edited"]) == (
+        "Which organelle produces ATP?",
+        True,
+        False,
+    )
+    assert mcqs[0]["options"] == ["nucleus", "mitochondria", "a", "b"]
+    assert list(csv.reader(io.StringIO(exports["csv"])))[1][:5] == [
+        "Which organelle produces ATP?", "nucleus", "mitochondria", "a", "b",
+    ]  # fmt: skip
+    assert "::Q1:: Which organelle produces ATP? {" in exports["gift"]
+    assert "~nucleus" in exports["gift"] and "ribosome" not in exports["gift"]
+
+    # The quiz restarted with the edited question.
+    radio = at.radio(key=f"answer-{qid}-1-0")
+    assert "Which organelle produces ATP?" in radio.label
+    assert radio.options[0] == "A. nucleus"
+    radio.set_value(1)
+    button(at, "Submit").click()
+    at.run()
+    assert at.tabs[1].success[0].value.startswith("Right: B. mitochondria")
+
+
+def test_invalid_edit_is_rejected_with_a_message(models: Models) -> None:
+    at = generate(upload(start()))
+    qid = at.session_state["quiz_id"]
+
+    edit(at, 0, question="Which organelle produces ATP", wrong1="Mitochondria")
+
+    error = next(e for e in at.error if e.proto.title == "This edit cannot be saved")
+    assert 'The question must end with "?".' in error.value
+    assert "The 4 options must all be different" in error.value
+    assert at.session_state["edits"] == {}
+    assert 0 in at.session_state["editing"]  # still open, with what was typed
+    assert at.text_input(key=f"edit-{qid}-0-question").value == "Which organelle produces ATP"
+    assert "makes ATP" in at.session_state["exports"]["gift"]
+
+
+def test_reset_restores_the_original(models: Models) -> None:
+    at = generate(upload(start()))
+    qid = at.session_state["quiz_id"]
+    edit(at, 0, question="Which organelle produces ATP?")
+    assert "produces ATP" in at.session_state["exports"]["gift"]
+
+    at.button(key=f"reset-{qid}-0").click()
+    at.run()
+
+    assert at.session_state["edits"] == {}
+    assert "Edited by you" not in markdown_text(at)
+    mcq = json.loads(at.session_state["exports"]["json"])["mcqs"][0]
+    assert (mcq["question"], mcq["edited"]) == ("Which organelle makes ATP?", False)
+    assert "Which organelle makes ATP?" in at.radio(key=f"answer-{qid}-2-0").label

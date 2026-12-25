@@ -331,6 +331,8 @@ def explain(result: DistractorOutcome, ranks: RankLookup) -> MCQExplanation:
         tfidf=rank.tfidf,
         centrality=rank.centrality,
         mmr_rank=rank.mmr_rank,
+        tfidf_norm=rank.tfidf_norm,
+        centrality_norm=rank.centrality_norm,
         flags=tuple(rank.flags),
         qa_answer=verdict.qa_answer,
         qa_score=verdict.qa_score,

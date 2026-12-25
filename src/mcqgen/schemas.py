@@ -249,6 +249,8 @@ class MCQExplanation:
         tfidf: mean TF-IDF weight of its content words.
         centrality: cosine similarity to its section's centroid.
         mmr_rank: 1-based order in which MMR picked it within its section.
+        tfidf_norm: ``tfidf`` min-max normalised within its section (0 to 1).
+        centrality_norm: ``centrality`` min-max normalised within its section (0 to 1).
         flags: ranking flags ("meta_discourse", "pronoun_subject").
         qa_answer: the QA model's answer to the question; None for no answer.
         qa_score: the QA model's probability for that answer.
@@ -260,6 +262,8 @@ class MCQExplanation:
     tfidf: float
     centrality: float
     mmr_rank: int
+    tfidf_norm: float = 0.0
+    centrality_norm: float = 0.0
     flags: tuple[str, ...] = ()
     qa_answer: str | None = None
     qa_score: float | None = None
@@ -281,6 +285,7 @@ class MCQ:
         page: 1-based page of the source sentence.
         section_index: index of its section in ``Document.sections``.
         explanation: why it was chosen, set by the pipeline for the quiz's MCQs.
+        edited: whether a person changed its question or options after generation.
     """
 
     question: str
@@ -292,6 +297,7 @@ class MCQ:
     page: int
     section_index: int
     explanation: MCQExplanation | None = None
+    edited: bool = False
 
 
 # ``QuizStats.dropped`` reason for an MCQ built but not among the requested best-ranked.

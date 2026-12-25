@@ -19,6 +19,7 @@ import pymupdf
 from mcqgen.config import load_config
 from mcqgen.export import to_csv, to_gift, to_json
 from mcqgen.extraction import PageRangeError, check_page_range
+from mcqgen.review import ReviewConfig
 from mcqgen.schemas import MCQ, Quiz
 
 if TYPE_CHECKING:
@@ -72,6 +73,11 @@ class QuizMaker(Protocol):
         page_range: tuple[int, int] | None = None,
         progress: "ProgressCallback | None" = None,
     ) -> Quiz: ...
+
+
+def review_config() -> ReviewConfig:
+    """The review thresholds of configs/pipeline.toml (``[review]``)."""
+    return load_config().review
 
 
 def build_pipeline(model_path: str) -> QuizMaker:
@@ -240,8 +246,8 @@ def explanation_rows(mcq: MCQ) -> list[tuple[str, str]]:
         return rows
     rows = [
         ("Relevance", f"{e.relevance:.3f}"),
-        ("TF-IDF", f"{e.tfidf:.3f}"),
-        ("Centrality", f"{e.centrality:.3f}"),
+        ("TF-IDF", f"{e.tfidf:.3f} (normalised in its section: {e.tfidf_norm:.2f})"),
+        ("Centrality", f"{e.centrality:.3f} (normalised in its section: {e.centrality_norm:.2f})"),
         ("MMR rank in section", str(e.mmr_rank)),
         ("Flags", ", ".join(f.replace("_", " ") for f in e.flags) or "none"),
         *rows,

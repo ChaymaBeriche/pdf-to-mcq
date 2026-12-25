@@ -13,7 +13,11 @@ in ``st.session_state``:
     excluded   indices of the MCQs excluded from export (from the review checkboxes)
     exports    {"json"|"csv"|"gift": text} served by the download buttons
     submitted  whether the quiz answers were submitted
-    attempt    increases with "Try again", so the answer radios start empty
+    attempt    increases with "Try again" (and with each edit), so the answer radios start
+               empty
+    edits      {MCQ index: review.Edit} saved by the teacher; Quiz and Export use them
+    editing    indices of the MCQs whose editor is open
+    edit_errors  {MCQ index: [message]} of the last rejected save
 """
 
 import logging
@@ -21,7 +25,7 @@ import string
 
 import streamlit as st
 
-from mcqgen import webapp
+from mcqgen import review, webapp
 from mcqgen.webapp import md
 
 log = logging.getLogger(__name__)
@@ -38,6 +42,9 @@ DEFAULTS = {
     "exports": {},
     "submitted": False,
     "attempt": 0,
+    "edits": {},
+    "editing": set(),
+    "edit_errors": {},
 }
 for name, value in DEFAULTS.items():
     st.session_state.setdefault(name, value)
@@ -58,6 +65,9 @@ def new_quiz(quiz) -> None:
     state.exports = {}
     state.submitted = False
     state.attempt = 0
+    state.edits = {}
+    state.editing = set()
+    state.edit_errors = {}
 
 
 def failed(message: str) -> None:
@@ -172,10 +182,103 @@ review_tab, quiz_tab, export_tab, stats_tab = st.tabs(["Review", "Quiz", "Export
 
 # --- Review ------------------------------------------------------------------------------------
 
+review_config = webapp.review_config()
+current = review.apply_edits(quiz, state.edits)  # what Quiz and Export use
+to_check = {
+    i: reasons
+    for i, mcq in enumerate(current.mcqs)
+    if (reasons := review.needs_review(mcq, review_config))
+}
+EDIT_FIELDS = ("question", "answer", *(f"wrong{n}" for n in range(review.N_DISTRACTORS)))
+
+
+def edit_keys(i: int) -> dict[str, str]:
+    return {name: f"edit-{qid}-{i}-{name}" for name in EDIT_FIELDS}
+
+
+def start_edit(i: int, keys: dict[str, str], mcq) -> None:
+    """Open the editor of MCQ ``i`` filled with its current text."""
+    edit = review.Edit.of(mcq)
+    texts = (edit.question, edit.answer, *edit.distractors)
+    for name, text in zip(EDIT_FIELDS, texts, strict=True):
+        st.session_state[keys[name]] = text
+    st.session_state.editing.add(i)
+    st.session_state.edit_errors.pop(i, None)
+
+
+def close_edit(i: int) -> None:
+    st.session_state.editing.discard(i)
+    st.session_state.edit_errors.pop(i, None)
+
+
+def questions_changed() -> None:
+    """The quiz's questions changed: start the quiz again."""
+    st.session_state.attempt += 1
+    st.session_state.submitted = False
+
+
+def save_edit(i: int, keys: dict[str, str], original) -> None:
+    """Save the editor's text, or keep it open with what is wrong."""
+    values = [st.session_state[keys[name]] for name in EDIT_FIELDS]
+    edit = review.Edit(values[0], values[1], tuple(values[2:]))
+    errors = review.validate_edit(edit)
+    if errors:
+        st.session_state.edit_errors[i] = errors
+        return
+    edit = edit.cleaned()
+    if edit == review.Edit.of(original):
+        st.session_state.edits.pop(i, None)  # saved unchanged: not an edit
+    else:
+        st.session_state.edits[i] = edit
+    close_edit(i)
+    questions_changed()
+
+
+def reset_edit(i: int) -> None:
+    st.session_state.edits.pop(i, None)
+    close_edit(i)
+    questions_changed()
+
+
+def set_excluded(i: int, key: str) -> None:
+    if st.session_state[key]:
+        st.session_state.excluded.add(i)
+    else:
+        st.session_state.excluded.discard(i)
+
+
+def technical_details(mcq) -> str:
+    rows = webapp.explanation_rows(mcq)
+    return "| | |\n|---|---|\n" + "\n".join(f"| {md(k)} | {md(v)} |" for k, v in rows)
+
+
 with review_tab:
-    for i, mcq in enumerate(quiz.mcqs):
-        with st.container(border=True):
+    if to_check:
+        n = len(to_check)
+        st.warning(
+            f"{n} question{'s' if n != 1 else ''} may need checking.", icon=":material/warning:"
+        )
+    else:
+        st.success("No question was flagged for checking.", icon=":material/task_alt:")
+    only_to_check = st.toggle("Show only questions to check", key="only_to_check")
+    shown = [i for i in range(len(current.mcqs)) if not only_to_check or i in to_check]
+    if only_to_check and not shown:
+        st.info("No question needs checking.")
+
+    for i in shown:
+        mcq, original = current.mcqs[i], quiz.mcqs[i]
+        with st.container(border=True, key=f"mcq-{qid}-{i}"):
             st.markdown(f"**Q{i + 1}. {md(mcq.question)}**")
+            badges = []
+            if i in to_check:
+                badges.append(":orange-badge[⚠ Check this question]")
+            if mcq.edited:
+                badges.append(":blue-badge[:material/edit: Edited by you]")
+            if badges:
+                st.markdown(" ".join(badges))
+            if i in to_check:
+                st.markdown("\n".join(f"- {review.REVIEW_REASONS[r]}" for r in to_check[i]))
+
             options = []
             for j, option in enumerate(mcq.options):
                 text = f"{LETTERS[j]}. {md(option)}"
@@ -184,17 +287,63 @@ with review_tab:
                 else:
                     options.append(f"- {text}")
             st.markdown("\n".join(options))
+
+            why = review.plain_explanation(original, review_config)
+            if why:
+                note = " (about the generated version)" if mcq.edited else ""
+                st.markdown(f":material/lightbulb: {why}{note}")
             st.markdown(f"**Source, page {mcq.page}:** {md(mcq.sentence)}")
-            with st.expander("Why this question"):
-                rows = webapp.explanation_rows(mcq)
-                st.markdown(
-                    "| | |\n|---|---|\n"
-                    + "\n".join(f"| {md(label)} | {md(value)} |" for label, value in rows)
-                )
-            st.checkbox("Exclude from export", key=f"exclude-{qid}-{i}")
-    state.excluded = {
-        i for i in range(len(quiz.mcqs)) if st.session_state.get(f"exclude-{qid}-{i}", False)
-    }
+            with st.expander("Technical details", expanded=False):
+                st.markdown(technical_details(original))
+
+            keys = edit_keys(i)
+            if i in state.editing:
+                with st.form(f"edit-form-{qid}-{i}"):
+                    st.text_input("Question", key=keys["question"])
+                    st.text_input("Correct answer", key=keys["answer"])
+                    for n in range(review.N_DISTRACTORS):
+                        st.text_input(f"Wrong option {n + 1}", key=keys[f"wrong{n}"])
+                    if errors := state.edit_errors.get(i):
+                        st.error(
+                            "\n".join(f"- {e}" for e in errors),
+                            title="This edit cannot be saved",
+                        )
+                    with st.container(horizontal=True):
+                        st.form_submit_button(
+                            "Save",
+                            type="primary",
+                            on_click=save_edit,
+                            args=(i, keys, original),
+                            key=f"save-{qid}-{i}",
+                        )
+                        st.form_submit_button(
+                            "Cancel", on_click=close_edit, args=(i,), key=f"cancel-{qid}-{i}"
+                        )
+            else:
+                with st.container(horizontal=True, vertical_alignment="center"):
+                    st.button(
+                        "Edit",
+                        icon=":material/edit:",
+                        on_click=start_edit,
+                        args=(i, keys, mcq),
+                        key=f"edit-{qid}-{i}",
+                    )
+                    if mcq.edited:
+                        st.button(
+                            "Reset to original",
+                            icon=":material/undo:",
+                            on_click=reset_edit,
+                            args=(i,),
+                            key=f"reset-{qid}-{i}",
+                        )
+                    exclude_key = f"exclude-{qid}-{i}"
+                    st.checkbox(
+                        "Exclude from export",
+                        value=i in state.excluded,
+                        key=exclude_key,
+                        on_change=set_excluded,
+                        args=(i, exclude_key),
+                    )
 
 # --- Quiz --------------------------------------------------------------------------------------
 
@@ -209,7 +358,7 @@ def try_again() -> None:
 
 
 with quiz_tab:
-    questions = {i: m for i, m in enumerate(quiz.mcqs) if i not in state.excluded}
+    questions = {i: m for i, m in enumerate(current.mcqs) if i not in state.excluded}
     if not questions:
         st.info("Every question is excluded; include some in the Review tab to take the quiz.")
     else:
@@ -250,7 +399,7 @@ with quiz_tab:
 # --- Export ------------------------------------------------------------------------------------
 
 with export_tab:
-    kept = webapp.included(quiz, state.excluded)
+    kept = webapp.included(current, state.excluded)
     files = webapp.exports(kept) if kept.mcqs else {}
     state.exports = {fmt: file.text for fmt, file in files.items()}
     if not files:
@@ -269,8 +418,9 @@ with export_tab:
                 width="stretch",
             )
         st.caption(
-            "JSON holds everything (answers, distractors, explanations, run settings); CSV "
-            "one row per question; GIFT imports into Moodle."
+            "Edited questions are exported as you edited them. JSON holds everything "
+            "(answers, distractors, explanations, whether each question was edited, run "
+            "settings); CSV one row per question; GIFT imports into Moodle."
         )
 
 # --- Statistics --------------------------------------------------------------------------------

@@ -6,7 +6,7 @@
     [extraction]      ExtractionConfig     [qa]           QAConfig
     [segmentation]    SegmentationConfig   [filtering]    FilterConfig
     [ranking]         RankingConfig        [distractors]  DistractorConfig
-    [answers]         AnswerConfig
+    [answers]         AnswerConfig         [review]       ReviewConfig (the app's review)
 
 A missing table or key keeps its default; an unknown table or key, or a value of the wrong
 type or out of range, raises ``ConfigError`` naming it, so a typo never passes silently.
@@ -24,6 +24,7 @@ from mcqgen.extraction import ExtractionConfig
 from mcqgen.filtering import QA_MODEL, FilterConfig
 from mcqgen.qg import DEFAULT_MODEL_PATH, PROJECT_ROOT
 from mcqgen.ranking import RankingConfig
+from mcqgen.review import ReviewConfig
 from mcqgen.segmentation import SegmentationConfig
 
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "configs" / "pipeline.toml"
@@ -97,6 +98,7 @@ class PipelineConfig:
     qa: QAConfig = field(default_factory=QAConfig)
     filtering: FilterConfig = field(default_factory=FilterConfig)
     distractors: DistractorConfig = field(default_factory=DistractorConfig)
+    review: ReviewConfig = field(default_factory=ReviewConfig)
 
     def to_dict(self) -> dict[str, dict[str, Any]]:
         return asdict(self)

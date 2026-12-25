@@ -74,3 +74,16 @@ max_similarity = 0.65
 mmr_lambda = 0.7
 seed = 0
 min_known_share = 0.75
+
+[review]
+# Thresholds of the app's review mode (ReviewConfig): the plain-language explanation and
+# the "Check this question" badges. Normalised scores are min-max within a section (0-1).
+# From this normalised TF-IDF: "contains key terms of the document".
+high_tfidf = 0.6
+# From this normalised centrality: "close to the document's main topic".
+high_centrality = 0.6
+# From this token F1 between the QA model's answer and ours, they are the same answer.
+full_match_f1 = 1.0
+# Below this QA confidence, a question is flagged for checking, and a matching answer is
+# "found with low confidence" instead of "confirmed by a second model".
+low_confidence = 0.3
