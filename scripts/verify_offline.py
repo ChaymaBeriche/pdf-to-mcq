@@ -38,6 +38,24 @@ def check_sentence_transformer(repo_id: str) -> str:
     return f"embedding shape: {embedding.shape}"
 
 
+def check_qa(repo_id: str) -> str:
+    from mcqgen.filtering import QAModel
+
+    qa = QAModel(repo_id)
+    [found, missing] = qa.answer(
+        [
+            ("Who won the Nobel Prize in Physics in 1903?", SENTENCE),
+            ("What is the capital of Peru?", SENTENCE),
+        ]
+    )
+    if found.answer is None or "Curie" not in found.answer:
+        raise RuntimeError(f"expected an answer naming Curie, got {found.answer!r}")
+    return (
+        f"on {qa.device}: {found.answer!r} (score {found.score:.2f}); "
+        f"unanswerable question -> {missing.answer!r} (score {missing.score:.2f})"
+    )
+
+
 def check_squad(repo_id: str) -> str:
     from datasets import load_dataset
 
@@ -106,6 +124,7 @@ CHECKS = [
     ("google-t5/t5-small", check_t5),
     ("google-t5/t5-base", check_t5),
     ("sentence-transformers/all-MiniLM-L6-v2", check_sentence_transformer),
+    ("deepset/roberta-base-squad2", check_qa),
     ("rajpurkar/squad", check_squad),
     ("en_core_web_lg", check_spacy),
     ("nltk:wordnet", check_wordnet),

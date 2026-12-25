@@ -53,6 +53,15 @@ HF_MODELS = {
         "tokenizer_config.json",
         "vocab.txt",
     ],
+    # Extractive QA trained on SQuAD 2.0 (it can answer "no answer"): the question filter.
+    "deepset/roberta-base-squad2": [
+        "config.json",
+        "merges.txt",
+        "model.safetensors",
+        "special_tokens_map.json",
+        "tokenizer_config.json",
+        "vocab.json",
+    ],
 }
 SQUAD = "rajpurkar/squad"
 SQUAD_SPLITS = ("train", "validation")

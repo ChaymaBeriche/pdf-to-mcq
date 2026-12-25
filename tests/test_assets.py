@@ -46,3 +46,10 @@ def test_every_downloaded_nltk_package_is_verified() -> None:
 def test_meteor_and_its_nltk_packages_are_downloaded() -> None:
     assert "meteor" in download_assets.METRICS
     assert {"wordnet", "omw-1.4", "punkt_tab"} <= set(download_assets.NLTK_PACKAGES)
+
+
+def test_every_downloaded_model_is_verified() -> None:
+    verified = {name for name, _ in verify_offline.CHECKS}
+
+    assert set(download_assets.HF_MODELS) <= verified
+    assert "deepset/roberta-base-squad2" in download_assets.HF_MODELS

@@ -191,3 +191,31 @@ class GeneratedQuestion:
     window: str
     window_answer_start: int
     sentence: Sentence
+
+
+@dataclass
+class FilterResult:
+    """The quality filter's verdict on one generated question.
+
+    Attributes:
+        question: the question checked.
+        accepted: whether it passed every check (and was not a duplicate).
+        reason: the first check it failed ("bad_form", "too_short", "answer_leak",
+            "not_answerable") or "duplicate"; None when accepted.
+        qa_answer: the QA model's answer from the window; None when the model predicted no
+            answer or the question never reached the QA check.
+        qa_score: the QA model's probability for its prediction (the span, or no answer);
+            None when the question never reached the QA check.
+        f1: SQuAD token F1 between ``qa_answer`` and the question's answer; None when the
+            question never reached the QA check.
+        attempt: 1 for the sentence's chosen answer, 2 and 3 for its first and second
+            alternative answers (second chances).
+    """
+
+    question: GeneratedQuestion
+    accepted: bool
+    reason: str | None = None
+    qa_answer: str | None = None
+    qa_score: float | None = None
+    f1: float | None = None
+    attempt: int = 1
