@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# The workflow only needs to read the code: give its token no write access.
+permissions:
+  contents: read
+
+# A new push to the same branch cancels the run still going for the previous one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # No test may download a model: with these set, an accidental model load fails
+      # loudly instead of silently downloading gigabytes.
+      HF_HUB_OFFLINE: "1"
+      HF_DATASETS_OFFLINE: "1"
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install Python and the locked dependencies
+        run: uv sync --locked
+
+      - name: Lint (ruff check)
+        run: uv run --no-sync ruff check .
+
+      - name: Formatting (ruff format)
+        run: uv run --no-sync ruff format --check .
+
+      - name: Cache NLTK data
+        id: nltk-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/nltk_data
+          key: nltk-wordnet-v1
+
+      - name: Download NLTK WordNet
+        if: steps.nltk-cache.outputs.cache-hit != 'true'
+        run: uv run --no-sync python -m nltk.downloader -d ~/nltk_data wordnet
+
+      - name: Tests (without the models marker)
+        run: uv run --no-sync pytest -m "not models"
