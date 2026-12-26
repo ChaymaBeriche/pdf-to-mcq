@@ -17,7 +17,7 @@ dependencies = [
     "sentencepiece>=0.2.3",
     "spacy>=3.8.21",
     "streamlit>=1.68.0",
-    "torch>=2.14.1",
+    "torch>=2.14.1,<2.15",
     "transformers>=5.27.1",
     "typer>=0.29.5",
 ]
@@ -32,13 +32,24 @@ build-backend = "uv_build"
 [tool.uv]
 default-groups = ["dev", "train"]
 
+# CUDA 12.6 builds of torch, used on Windows (the development machine with the GPU).
 [[tool.uv.index]]
 name = "pytorch-cu126"
 url = "https://download.pytorch.org/whl/cu126"
 explicit = true
 
+# CHANGED: CPU-only builds of torch, used on Linux (GitHub Actions runners have no GPU).
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
-torch = { index = "pytorch-cu126" }
+# CHANGED: torch's source depends on the platform. macOS matches neither marker and uses PyPI.
+torch = [
+    { index = "pytorch-cu126", marker = "sys_platform == 'win32'" },
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
 en-core-web-lg = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl" }
 
 [dependency-groups]
@@ -68,4 +79,9 @@ quote-style = "double"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-rfEs"
+# CHANGED: --strict-markers makes a misspelled marker an error instead of a silent new marker.
+addopts = "-rfEs --strict-markers"
+# CHANGED: tests that need downloaded model weights; CI runs pytest -m "not models".
+markers = [
+    "models: needs downloaded model weights (T5, RoBERTa, MiniLM); excluded in CI",
+]
