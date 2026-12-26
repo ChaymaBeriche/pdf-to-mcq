@@ -41,6 +41,17 @@ def config() -> TrainConfig:
 
 
 @pytest.fixture
+def pretend_bf16_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let Seq2SeqTrainingArguments accept bf16=True on a machine without a bf16 GPU.
+
+    Transformers checks the hardware when the arguments are built and refuses bf16 without a
+    suitable GPU. These tests check our argument logic, not the hardware, so they replace that
+    check; a real training run still needs the GPU.
+    """
+    monkeypatch.setattr(transformers.training_args, "is_torch_bf16_gpu_available", lambda: True)
+
+
+@pytest.fixture
 def tokenizer() -> PreTrainedTokenizerFast:
     """Return a word-level tokenizer that ends every text with </s>, like T5's."""
     words = ["<pad>", "</s>", "<unk>", "a", "cat", "sat", "who", "?"]
@@ -101,7 +112,9 @@ def test_total_steps(
     assert TrainConfig(**values).total_steps(n_examples) == expected
 
 
-def test_overfit_mode_never_saves_and_uses_its_own_folder(config: TrainConfig) -> None:
+def test_overfit_mode_never_saves_and_uses_its_own_folder(
+    config: TrainConfig, pretend_bf16_gpu: None
+) -> None:
     overfit = overfit_config(config, n_examples=64)
     arguments = training_arguments(overfit, overfit=True)
 
@@ -118,7 +131,7 @@ def test_overfit_epochs_give_enough_steps(
     assert overfit_config(config, n_examples).num_epochs == epochs
 
 
-def test_training_arguments_of_a_real_run(config: TrainConfig) -> None:
+def test_training_arguments_of_a_real_run(config: TrainConfig, pretend_bf16_gpu: None) -> None:
     arguments = training_arguments(config, overfit=False)
 
     assert arguments.bf16 and not arguments.fp16
