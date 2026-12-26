@@ -491,7 +491,7 @@ _WORD_START = re.compile(r"[^\W\d_]+")
 
 
 def document_word_counts(blocks: Sequence[RawBlock]) -> Counter[str]:
-    """How often each lowercased word appears in the document without a line-break hyphen.
+    r"""How often each lowercased word appears in the document without a line-break hyphen.
 
     The two halves of a word broken across lines ("ad-" / "versarial") are left out, and a
     hyphen inside a line separates words, so "well-known" adds "well" and "known". LaTeX

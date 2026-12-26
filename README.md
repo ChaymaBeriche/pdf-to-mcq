@@ -2,7 +2,7 @@
 
 **An offline pipeline that turns PDF documents into multiple-choice questions**, using a fine-tuned T5 for question generation, spaCy for linguistic analysis, an extractive QA model as a quality filter, and embedding-based distractors. It ships with a command-line tool and a Streamlit app, and exports quizzes to JSON, CSV and Moodle GIFT.
 
-![Python 3.11](https://img.shields.io/badge/python-3.11-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green) ![uv](https://img.shields.io/badge/managed%20with-uv-purple)
+[![CI](https://github.com/ChaymaBeriche/pdf-to-mcq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ChaymaBeriche/pdf-to-mcq/actions/workflows/ci.yml) ![Python 3.11](https://img.shields.io/badge/python-3.11-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green) ![uv](https://img.shields.io/badge/managed%20with-uv-purple)
 
 Built as a course project for an NLP module. Every stage was measured, not just built: the [results](#results) section reports controlled experiments, significance tests, blind human evaluations and their limitations.
 
@@ -107,7 +107,9 @@ On a 10-page research paper, the pipeline produces 10 of 10 requested MCQs in ab
 
 ## Quick start
 
-Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/), and an NVIDIA GPU for training (inference also runs on CPU, more slowly). The project pins the CUDA 12.6 build of PyTorch.
+Requirements: Python 3.11, [uv](https://docs.astral.sh/uv/), and an NVIDIA GPU for training (inference also runs on CPU, more slowly).
+
+PyTorch is pinned to 2.14.x and its build depends on the platform: the CUDA 12.6 build on Windows, the CPU build on Linux (this is what CI uses), and the standard PyPI build on macOS. To train on Linux with an NVIDIA GPU, point the Linux entry of `[tool.uv.sources]` in `pyproject.toml` at the `pytorch-cu126` index and run `uv lock`.
 
 ```bash
 git clone https://github.com/ChaymaBeriche/pdf-to-mcq.git
@@ -179,7 +181,7 @@ results/             evaluation metrics, comparisons, annotations
 tests/               unit and end-to-end tests (no GPU or real data needed)
 ```
 
-Development: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`.
+Development: `uv run pytest -m "not models"` runs the fast suite (what CI runs on every push and pull request, with no GPU and no model downloads). `uv run pytest -m models` runs the end-to-end smoke test with the real models; it needs the fine-tuned model in `outputs/`. Linting: `uv run ruff check .` and `uv run ruff format --check .`.
 
 ## Limitations
 
